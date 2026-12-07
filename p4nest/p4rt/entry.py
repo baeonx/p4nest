@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from p4.config.v1 import p4info_pb2
 from p4.v1 import p4runtime_pb2
 
 from ..errors import ControlPlaneError
+from ..model.table import TableEntrySpec, TableEntryView, TableUpdate
 from .codec import (
     decode_value,
     encode_value,
@@ -17,56 +18,6 @@ from .codec import (
     parse_valid,
 )
 from .p4info import P4InfoHelper
-
-
-@dataclass(frozen=True)
-class TableEntrySpec:
-    table: str
-    match: Mapping[str, Any] = field(default_factory=dict)
-    action: str | None = None
-    params: Mapping[str, Any] = field(default_factory=dict)
-    priority: int | None = None
-    default_action: bool = False
-    action_profile_member_id: int | None = None
-    action_profile_group_id: int | None = None
-
-
-@dataclass(frozen=True)
-class TableEntryView:
-    table: str
-    match: Mapping[str, Any]
-    action: str
-    params: Mapping[str, Any]
-    priority: int | None = None
-    default: bool = False
-    action_profile_member_id: int | None = None
-    action_profile_group_id: int | None = None
-
-
-@dataclass(frozen=True)
-class TableUpdate:
-    kind: str
-    entry: TableEntrySpec
-
-    def __post_init__(self) -> None:
-        if self.kind not in ("insert", "modify", "delete"):
-            raise ControlPlaneError(
-                f"unsupported table update kind: {self.kind!r}"
-            )
-        if not isinstance(self.entry, TableEntrySpec):
-            raise ControlPlaneError("update entry must be a TableEntrySpec")
-
-    @classmethod
-    def insert(cls, entry: TableEntrySpec) -> "TableUpdate":
-        return cls("insert", entry)
-
-    @classmethod
-    def modify(cls, entry: TableEntrySpec) -> "TableUpdate":
-        return cls("modify", entry)
-
-    @classmethod
-    def delete(cls, entry: TableEntrySpec) -> "TableUpdate":
-        return cls("delete", entry)
 
 
 def _match_type_name(field: p4info_pb2.MatchField) -> str:
@@ -395,3 +346,18 @@ def view_to_dict(view: TableEntryView) -> dict[str, Any]:
         "action_profile_member_id": view.action_profile_member_id,
         "action_profile_group_id": view.action_profile_group_id,
     }
+
+
+__all__ = [
+    "TableEntrySpec",
+    "TableEntryView",
+    "TableUpdate",
+    "build_action",
+    "build_table_entry",
+    "entry_from_dict",
+    "entry_to_dict",
+    "update_from_dict",
+    "update_to_dict",
+    "view_from_table_entry",
+    "view_to_dict",
+]

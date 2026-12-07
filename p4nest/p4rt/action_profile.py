@@ -1,141 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping
+from typing import Any
 
 from p4.v1 import p4runtime_pb2
 
 from ..errors import ControlPlaneError
+from ..model.table import (
+    ActionProfileGroupSpec,
+    ActionProfileGroupView,
+    ActionProfileMemberSpec,
+    ActionProfileMemberView,
+    ActionProfileUpdate,
+    GroupMember,
+)
 from .codec import decode_value
 from .entry import build_action
 from .p4info import P4InfoHelper
-
-
-def _positive_id(value: Any, label: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ControlPlaneError(f"{label} must be a non-negative integer")
-    return value
-
-
-@dataclass(frozen=True)
-class ActionProfileMemberSpec:
-    action_profile: str
-    member_id: int
-    action: str
-    params: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.action_profile, str) or not self.action_profile:
-            raise ControlPlaneError("action_profile must be a non-empty string")
-        _positive_id(self.member_id, "member_id")
-        if not isinstance(self.action, str) or not self.action:
-            raise ControlPlaneError("member action must be a non-empty string")
-        if not isinstance(self.params, Mapping):
-            raise ControlPlaneError("member params must be a mapping")
-        object.__setattr__(self, "params", dict(self.params))
-
-
-@dataclass(frozen=True)
-class GroupMember:
-    member_id: int
-    weight: int = 1
-
-    def __post_init__(self) -> None:
-        _positive_id(self.member_id, "member_id")
-        if (
-            isinstance(self.weight, bool)
-            or not isinstance(self.weight, int)
-            or self.weight <= 0
-        ):
-            raise ControlPlaneError("group weight must be a positive integer")
-
-
-@dataclass(frozen=True)
-class ActionProfileGroupSpec:
-    action_profile: str
-    group_id: int
-    members: Sequence[GroupMember] = field(default_factory=tuple)
-    max_size: int | None = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.action_profile, str) or not self.action_profile:
-            raise ControlPlaneError("action_profile must be a non-empty string")
-        _positive_id(self.group_id, "group_id")
-        members = tuple(self.members)
-        if not all(isinstance(member, GroupMember) for member in members):
-            raise ControlPlaneError("group members must be GroupMember objects")
-        object.__setattr__(self, "members", members)
-        if self.max_size is not None and (
-            isinstance(self.max_size, bool)
-            or not isinstance(self.max_size, int)
-            or self.max_size <= 0
-        ):
-            raise ControlPlaneError("max_size must be a positive integer")
-
-
-@dataclass(frozen=True)
-class ActionProfileMemberView:
-    action_profile: str
-    member_id: int
-    action: str
-    params: Mapping[str, Any]
-
-
-@dataclass(frozen=True)
-class ActionProfileGroupView:
-    action_profile: str
-    group_id: int
-    members: tuple[GroupMember, ...]
-    max_size: int | None = None
-
-
-@dataclass(frozen=True)
-class ActionProfileUpdate:
-    kind: str
-    member: ActionProfileMemberSpec | None = None
-    group: ActionProfileGroupSpec | None = None
-
-    def __post_init__(self) -> None:
-        kinds = {
-            "member_insert",
-            "member_modify",
-            "member_delete",
-            "group_insert",
-            "group_modify",
-            "group_delete",
-        }
-        if self.kind not in kinds:
-            raise ControlPlaneError(f"unsupported action profile update: {self.kind!r}")
-        if self.kind.startswith("member_"):
-            if self.member is None or self.group is not None:
-                raise ControlPlaneError("member update requires exactly one member")
-        else:
-            if self.group is None or self.member is not None:
-                raise ControlPlaneError("group update requires exactly one group")
-
-    @classmethod
-    def member_insert(cls, member: ActionProfileMemberSpec) -> "ActionProfileUpdate":
-        return cls("member_insert", member=member)
-
-    @classmethod
-    def member_modify(cls, member: ActionProfileMemberSpec) -> "ActionProfileUpdate":
-        return cls("member_modify", member=member)
-
-    @classmethod
-    def member_delete(cls, member: ActionProfileMemberSpec) -> "ActionProfileUpdate":
-        return cls("member_delete", member=member)
-
-    @classmethod
-    def group_insert(cls, group: ActionProfileGroupSpec) -> "ActionProfileUpdate":
-        return cls("group_insert", group=group)
-
-    @classmethod
-    def group_modify(cls, group: ActionProfileGroupSpec) -> "ActionProfileUpdate":
-        return cls("group_modify", group=group)
-
-    @classmethod
-    def group_delete(cls, group: ActionProfileGroupSpec) -> "ActionProfileUpdate":
-        return cls("group_delete", group=group)
 
 
 def member_to_dict(member: ActionProfileMemberSpec) -> dict[str, Any]:
@@ -281,3 +162,21 @@ def view_from_action_profile_group(
         ),
         max_size=message.max_size or None,
     )
+
+
+__all__ = [
+    "ActionProfileGroupSpec",
+    "ActionProfileGroupView",
+    "ActionProfileMemberSpec",
+    "ActionProfileMemberView",
+    "ActionProfileUpdate",
+    "GroupMember",
+    "build_action_profile_group",
+    "build_action_profile_member",
+    "group_from_dict",
+    "group_to_dict",
+    "member_from_dict",
+    "member_to_dict",
+    "view_from_action_profile_group",
+    "view_from_action_profile_member",
+]

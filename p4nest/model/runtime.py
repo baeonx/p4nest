@@ -14,9 +14,10 @@ Thread safety:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 
 def _require_text(value: object, field_name: str) -> None:
@@ -59,7 +60,9 @@ class ControlEndpoint:
         _require_text(self.kind, "kind")
         _require_text(self.address, "address")
         if isinstance(self.device_id, bool) or not isinstance(self.device_id, int):
-            raise ValueError("device_id must be an integer")
+            raise ValueError(  # noqa: TRY004 - 保持既有 ValueError 契约
+                "device_id must be an integer"
+            )
         if self.device_id < 0:
             raise ValueError("device_id must be >= 0")
 

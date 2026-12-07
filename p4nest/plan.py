@@ -1,104 +1,41 @@
+"""计划构建器：把拓扑与程序选项变成 ``TopologyPlan``。
+
+Responsibilities:
+    - 分配端口与 device ID，解析程序源与产物路径。
+    - 校验输出路径位于允许目录内。
+
+Boundaries:
+    - 不编译、不启动网络；只做纯规划。
+    - 计划值对象定义在 :mod:`p4nest.model.plan`，这里只负责构建。
+
+Thread safety:
+    - 构建器无共享状态；每次 ``build`` 只读自身配置。
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
-from typing import Mapping
 
 from .errors import PathResolutionError, PlanError
+from .model.plan import ProgramOverride, ProgramPlan, SwitchPlan, TopologyPlan
+from .model.topology import SwitchSpec, Topology
 from .paths import PathResolver
-from .topology import SwitchSpec, Topology
 
 PathLike = str | Path
 
-
-@dataclass(frozen=True)
-class ProgramOverride:
-    source: PathLike
-    group: str | None = None
-
-
-@dataclass(frozen=True)
-class ProgramPlan:
-    name: str
-    source: Path | None
-    json_path: Path
-    p4info_path: Path
-
-
-@dataclass(frozen=True)
-class SwitchPlan:
-    name: str
-    switch_type: str
-    device_id: int
-    grpc_port: int
-    thrift_port: int
-    bmv2_exe: str
-    program_plan: ProgramPlan | None
-    group: str | None
-    log_file: Path
-    pcap_dump: Path
-    cpu_port: int | None = None
-    priority_queues: str | None = None
-
-    @property
-    def program(self) -> Path | None:
-        return self.program_plan.json_path if self.program_plan else None
-
-    @property
-    def p4info(self) -> Path | None:
-        return self.program_plan.p4info_path if self.program_plan else None
-
-    @property
-    def p4_source(self) -> Path | None:
-        return self.program_plan.source if self.program_plan else None
-
-
-@dataclass(frozen=True)
-class TopologyPlan:
-    topology: Topology
-    switches: Mapping[str, SwitchPlan]
-    programs: tuple[ProgramPlan, ...]
-    workdir: Path
-    log_dir: Path
-    pcap_dir: Path
-    build_dir: Path
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
-        object.__setattr__(self, "programs", tuple(self.programs))
-        object.__setattr__(self, "workdir", Path(self.workdir).expanduser().resolve())
-        object.__setattr__(self, "log_dir", Path(self.log_dir).expanduser().resolve())
-        object.__setattr__(self, "pcap_dir", Path(self.pcap_dir).expanduser().resolve())
-        object.__setattr__(self, "build_dir", Path(self.build_dir).expanduser().resolve())
-
-    def summary(self) -> str:
-        lines = [
-            f"topology: {self.topology.name}",
-            f"workdir: {self.workdir}",
-            f"logs: {self.log_dir}",
-            f"pcaps: {self.pcap_dir}",
-            f"build: {self.build_dir}",
-            f"programs: {len(self.programs)}",
-        ]
-        for program in self.programs:
-            source = program.source if program.source is not None else "<prebuilt>"
-            lines.append(f"  {program.name}: source={source}")
-            lines.append(f"    json={program.json_path}")
-            lines.append(f"    p4info={program.p4info_path}")
-        lines.append(f"switches: {len(self.switches)}")
-        for plan in self.switches.values():
-            program = plan.program_plan.name if plan.program_plan else "<no-p4>"
-            groups = f" group={plan.group}" if plan.group else ""
-            lines.append(
-                f"  {plan.name} device_id={plan.device_id} "
-                f"grpc={plan.grpc_port} thrift={plan.thrift_port} "
-                f"program={program}{groups}"
-            )
-        return "\n".join(lines)
+__all__ = [
+    "PathLike",
+    "PlanBuilder",
+    "ProgramOverride",
+    "ProgramPlan",
+    "SwitchPlan",
+    "TopologyPlan",
+]
 
 
 def _check_duplicates(items: list[tuple[str, str, int]], label: str) -> None:
+    """确认同一字段的取值没有重复。"""
     seen: dict[int, list[str]] = {}
     for name, field, value in items:
         seen.setdefault(value, []).append(f"{name}.{field}")
@@ -112,6 +49,7 @@ def _check_duplicates(items: list[tuple[str, str, int]], label: str) -> None:
 
 
 def _unique_name(base: str, used: set[str]) -> str:
+    """生成当前批次内未占用的程序名。"""
     candidate = base or "program"
     if candidate not in used:
         used.add(candidate)
@@ -125,6 +63,7 @@ def _unique_name(base: str, used: set[str]) -> str:
 
 
 def _is_within(path: Path, root: Path) -> bool:
+    """判断 ``path`` 是否位于 ``root`` 之下。"""
     try:
         path.resolve().relative_to(root.resolve())
         return True
@@ -133,6 +72,16 @@ def _is_within(path: Path, root: Path) -> bool:
 
 
 class PlanBuilder:
+    """把拓扑与程序选项构建成 :class:`TopologyPlan`。
+
+    Invariants:
+        - 不修改传入的拓扑。
+        - 单次 ``build`` 内分配的端口与 device ID 唯一。
+
+    Thread safety:
+        - 只读自身配置，可由同一线程反复调用。
+    """
+
     def __init__(
         self,
         *,
@@ -149,6 +98,25 @@ class PlanBuilder:
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
     ) -> None:
+        """保存全局默认值与路径选项。
+
+        Args:
+            workdir: 工作目录；缺省使用拓扑的 ``workdir``。
+            program: 默认 BMv2 JSON 路径。
+            p4info: 默认 P4Info 路径。
+            p4_source: 默认 P4 源文件。
+            build_dir: 构建产物目录。
+            allow_external_outputs: 是否允许产物写到工作区外。
+            bmv2_exe: 默认 BMv2 可执行文件。
+            grpc_base: gRPC 端口起始值。
+            thrift_base: Thrift 端口起始值。
+            device_id_base: device ID 起始值。
+            log_dir: 日志目录。
+            pcap_dir: 抓包目录。
+
+        Raises:
+            PlanError: 可执行文件为空，或端口/device 基准值越界。
+        """
         if not bmv2_exe or not bmv2_exe.strip():
             raise PlanError("bmv2_exe must not be empty")
         if not 1 <= grpc_base <= 65535:
@@ -179,6 +147,18 @@ class PlanBuilder:
         *,
         assignments: Mapping[str, ProgramOverride] | None = None,
     ) -> TopologyPlan:
+        """构建拓扑计划。
+
+        Args:
+            topology: 已解析的拓扑。
+            assignments: 交换机名到程序覆盖的映射。
+
+        Returns:
+            路径已解析、端口已分配的计划。
+
+        Raises:
+            PlanError: 覆盖引用未知交换机、端口冲突或产物路径非法。
+        """
         topology.validate()
         assignments = dict(assignments or {})
         unknown = set(assignments).difference(topology.switches)
@@ -316,6 +296,7 @@ class PlanBuilder:
         override: ProgramOverride | None,
         default_source: str | None,
     ) -> Path | None:
+        """按覆盖、交换机、全局默认的顺序解析 P4 源文件。"""
         override_source = None
         if override is not None:
             override_source = self._resolve(
@@ -362,6 +343,7 @@ class PlanBuilder:
         default_program: str | None,
         build_dir: Path,
     ) -> Path | None:
+        """解析 BMv2 JSON 输出路径。"""
         raw = switch.p4 or switch.program or default_program
         if raw:
             return self._resolve(
@@ -379,6 +361,7 @@ class PlanBuilder:
         default_p4info: str | None,
         build_dir: Path,
     ) -> Path | None:
+        """解析 P4Info 输出路径。"""
         raw = switch.p4info or default_p4info
         if raw:
             return self._resolve(
@@ -396,6 +379,7 @@ class PlanBuilder:
         workdir: Path,
         build_dir: Path,
     ) -> None:
+        """校验单台交换机的产物路径。"""
         if program_path == p4info_path:
             raise PlanError(
                 f"switch {switch_name}: p4 and p4info must use different paths"
@@ -414,6 +398,7 @@ class PlanBuilder:
         workdir: Path,
         build_dir: Path,
     ) -> None:
+        """校验跨程序产物路径不冲突且位于允许目录。"""
         json_paths: dict[Path, str] = {}
         p4info_paths: dict[Path, str] = {}
         for program in programs:
@@ -441,6 +426,7 @@ class PlanBuilder:
 
     @staticmethod
     def _resolve_dir(raw: PathLike | None, default: str, workdir: Path) -> Path:
+        """把目录选项解析成绝对路径。"""
         path = Path(raw if raw is not None else default).expanduser()
         if not path.is_absolute():
             path = workdir / path
@@ -454,6 +440,7 @@ class PlanBuilder:
         *,
         must_exist: bool,
     ) -> Path:
+        """调用路径解析器并翻译异常。"""
         try:
             return resolver.resolve(raw, must_exist=must_exist)
         except PathResolutionError as exc:
@@ -461,11 +448,13 @@ class PlanBuilder:
 
     @staticmethod
     def _require_file(path: Path, context: str) -> None:
+        """确认预编译产物文件存在。"""
         if not path.is_file():
             raise PlanError(f"{context}: file does not exist: {path}")
 
     @staticmethod
     def _take_port(explicit: int | None, used: set[int], base: int) -> int:
+        """返回显式端口，或分配下一个空闲端口。"""
         if explicit is not None:
             return explicit
         value = base
@@ -478,6 +467,7 @@ class PlanBuilder:
 
     @staticmethod
     def _take_device(explicit: int | None, used: set[int], base: int) -> int:
+        """返回显式 device ID，或分配下一个空闲 ID。"""
         if explicit is not None:
             return explicit
         value = base
