@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any
 
 from .errors import BuildError
 from .plan import TopologyPlan
@@ -81,7 +82,7 @@ class ProgramRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "ProgramRecord":
+    def from_dict(cls, data: Mapping[str, Any]) -> ProgramRecord:
         if not isinstance(data, Mapping):
             raise BuildError("program record must be a JSON object")
         name = data.get("name")
@@ -160,33 +161,23 @@ class ProgramManifest:
         object.__setattr__(self, "programs", programs)
 
     @classmethod
-    def from_plan(cls, plan: TopologyPlan) -> "ProgramManifest":
+    def from_plan(cls, plan: TopologyPlan) -> ProgramManifest:
         records: list[ProgramRecord] = []
         for program in plan.programs:
-            switches = tuple(
-                name
-                for name, switch in plan.switches.items()
-                if switch.program_plan == program
-            )
-            groups: list[str] = []
-            for name in switches:
-                group = plan.switches[name].group
-                if group is not None and group not in groups:
-                    groups.append(group)
             records.append(
                 ProgramRecord(
                     name=program.name,
                     source=program.source,
                     json_path=program.json_path,
                     p4info_path=program.p4info_path,
-                    switches=switches,
-                    groups=tuple(groups),
+                    switches=plan.switches_for(program),
+                    groups=plan.groups_for(program),
                 )
             )
         return cls(topology=plan.topology.name, programs=tuple(records))
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "ProgramManifest":
+    def from_dict(cls, data: Mapping[str, Any]) -> ProgramManifest:
         if not isinstance(data, Mapping):
             raise BuildError("manifest must be a JSON object")
         if "schema_version" not in data:
@@ -210,7 +201,7 @@ class ProgramManifest:
         )
 
     @classmethod
-    def from_file(cls, path: Path) -> "ProgramManifest":
+    def from_file(cls, path: Path) -> ProgramManifest:
         path = Path(path)
         try:
             text = path.read_text(encoding="utf-8")

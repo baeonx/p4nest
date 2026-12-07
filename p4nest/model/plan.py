@@ -139,6 +139,37 @@ class TopologyPlan:
             self, "build_dir", Path(self.build_dir).expanduser().resolve()
         )
 
+    def switches_for(self, program: ProgramPlan) -> tuple[str, ...]:
+        """返回使用 ``program`` 的交换机名，按拓扑顺序。
+
+        Args:
+            program: 程序计划；按值比较。
+
+        Returns:
+            交换机名元组；没有交换机使用时为空。
+        """
+        return tuple(
+            name
+            for name, switch in self.switches.items()
+            if switch.program_plan == program
+        )
+
+    def groups_for(self, program: ProgramPlan) -> tuple[str, ...]:
+        """返回使用 ``program`` 的交换机所属组，去重并保持顺序。
+
+        Args:
+            program: 程序计划；按值比较。
+
+        Returns:
+            组名元组；未分组的交换机不产生条目。
+        """
+        groups: list[str] = []
+        for name in self.switches_for(program):
+            group = self.switches[name].group
+            if group is not None and group not in groups:
+                groups.append(group)
+        return tuple(groups)
+
     def summary(self) -> str:
         """返回适合打印到终端的多行计划摘要。"""
         lines = [

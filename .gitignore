@@ -13,7 +13,7 @@ coverage.xml
 venv/
 env/
 *.egg-info/
-build/
+/build/
 dist/
 
 # 运行产物

@@ -19,17 +19,19 @@ def make_topology(tmp_path) -> Topology:
     )
 
 
-def make_switch_plan(tmp_path, program_plan=None) -> SwitchPlan:
+def make_switch_plan(
+    tmp_path, program_plan=None, *, name: str = "s1", group: str | None = None
+) -> SwitchPlan:
     return SwitchPlan(
-        name="s1",
+        name=name,
         switch_type="bmv2",
         device_id=0,
         grpc_port=50051,
         thrift_port=9090,
         bmv2_exe="simple_switch_grpc",
         program_plan=program_plan,
-        group=None,
-        log_file=tmp_path / "s1" / "p4.log",
+        group=group,
+        log_file=tmp_path / name / "p4.log",
         pcap_dump=tmp_path / "pcaps",
     )
 
@@ -114,3 +116,47 @@ def test_topology_plan_summary_lists_programs_and_switches(tmp_path):
     assert "programs: 1" in summary
     assert "main: source=" in summary
     assert "s1 device_id=0 grpc=50051 thrift=9090 program=main" in summary
+
+
+def test_switches_for_returns_switches_using_the_program(tmp_path):
+    program = make_program_plan(tmp_path)
+    other = ProgramPlan(
+        name="other",
+        source=None,
+        json_path=tmp_path / "build" / "other.json",
+        p4info_path=tmp_path / "build" / "other.p4info.txtpb",
+    )
+    plan = TopologyPlan(
+        topology=make_topology(tmp_path),
+        switches={
+            "s1": make_switch_plan(tmp_path, program, name="s1"),
+            "s2": make_switch_plan(tmp_path, program, name="s2"),
+            "s3": make_switch_plan(tmp_path, other, name="s3"),
+        },
+        programs=(program, other),
+        workdir=tmp_path,
+        log_dir=tmp_path / "logs",
+        pcap_dir=tmp_path / "pcaps",
+        build_dir=tmp_path / "build",
+    )
+
+    assert plan.switches_for(program) == ("s1", "s2")
+
+
+def test_groups_for_dedupes_in_switch_order(tmp_path):
+    program = make_program_plan(tmp_path)
+    plan = TopologyPlan(
+        topology=make_topology(tmp_path),
+        switches={
+            "s1": make_switch_plan(tmp_path, program, name="s1", group="edge"),
+            "s2": make_switch_plan(tmp_path, program, name="s2", group="edge"),
+            "s3": make_switch_plan(tmp_path, program, name="s3", group="core"),
+        },
+        programs=(program,),
+        workdir=tmp_path,
+        log_dir=tmp_path / "logs",
+        pcap_dir=tmp_path / "pcaps",
+        build_dir=tmp_path / "build",
+    )
+
+    assert plan.groups_for(program) == ("edge", "core")
