@@ -91,6 +91,7 @@ class Lab:
         self._ready = False
         self._started = False
         self._stopped = False
+        self._kernel: object | None = None
 
     @classmethod
     def from_topology(
@@ -450,21 +451,105 @@ class Lab:
         selected = flows if flows is not None else self.flows
         self._preflight(selected)
         try:
-            self.build(force=force)
-            self.start()
-            self.wait_ready()
-            self.connect()
-            self.install_pipelines()
-            self.apply_flows(selected)
-            if start_control:
-                self.start_control()
-        except BaseException:
-            if self._network is not None or self._controllers or self._started:
+            self._up_with_kernel(selected, force=force, start_control=start_control)
+        except BaseException as exc:
+            if (
+                self._kernel is not None
+                or self._network is not None
+                or self._controllers
+                or self._started
+            ):
                 try:
                     self.stop()
                 except Exception:
                     logger.exception("Lab.stop() failed while bringing up Lab")
-            raise
+            from .shell.lab import translate_error
+
+            translated = translate_error(exc)
+            if translated is exc:
+                raise
+            raise translated from exc
+
+    def _up_with_kernel(
+        self,
+        flows: object | None,
+        *,
+        force: bool,
+        start_control: bool,
+    ) -> None:
+        """通过 ``ExperimentKernel`` 启动一次实验。"""
+        from .build import BuildManager, P4Compiler
+        from .control.server import default_socket_path
+        from .flows.apply import apply_flows
+        from .flows.config import FlowConfig
+        from .kernel import ExperimentKernel, LabConfig
+        from .plugins.mininet_bmv2 import (
+            Bmv2Channel,
+            MininetBmv2Plugin,
+            MininetHandle,
+        )
+        from .shell.lab import artifacts_by_switch
+
+        plan = self._make_plan()
+        self._plan = plan
+        self._dirty = False
+        compiler = P4Compiler(self.p4c, extra_args=self.p4c_args)
+        self._report = BuildManager(
+            compiler, mode=self.build_mode, force=force
+        ).build(plan)
+
+        self._control_socket = default_socket_path(plan.log_dir)
+        self._flows_path = None
+        if flows is not None and not isinstance(flows, FlowConfig):
+            self._flows_path = self._resolve_flow_path(flows)
+
+        plugin = MininetBmv2Plugin(p4c=self.p4c, p4c_args=self.p4c_args)
+        config = LabConfig(
+            workdir=self.workdir,
+            build=self.build_mode,
+            program=self.program,
+            p4info=self.p4info,
+            p4_source=self.p4_source,
+            flows=self._flows_path,
+            build_dir=self.build_dir,
+            allow_external_outputs=self.allow_external_outputs,
+            log_dir=plan.log_dir,
+            pcap_dir=plan.pcap_dir,
+            quiet=self.quiet,
+            timeout=10.0,
+            plugin_options={
+                "log_dir": str(plan.log_dir),
+                "control_socket": str(self._control_socket),
+            },
+        )
+        kernel = ExperimentKernel(plugin, config, topology=self.topology)
+        self._kernel = kernel
+        kernel.bind_plan(self.topology, plan)
+        kernel.mark_built(self._report, artifacts_by_switch(plan, compiler))
+        kernel.start()
+        handle = kernel.handle
+        self._network = handle.network if isinstance(handle, MininetHandle) else None
+        self._started = True
+        kernel.wait_ready()
+        self._ready = True
+        kernel.connect()
+        self._controllers = {
+            name: channel.controller
+            for name, channel in kernel.channels.items()
+            if isinstance(channel, Bmv2Channel)
+        }
+        kernel.install()
+        self._pipelines_installed = True
+
+        flow_config = self._flow_config(flows) if flows is not None else None
+
+        def apply_flows_to_controllers(channels: object) -> None:
+            if flow_config is not None:
+                apply_flows(self._controllers, flow_config)
+
+        kernel.apply(apply_flows_to_controllers)
+        if start_control:
+            self.start_control()
 
     def run(
         self,
@@ -503,7 +588,12 @@ class Lab:
     def stop(self) -> None:
         if self._stopped:
             return
-        had_state = bool(self._controllers) or self._network is not None or self._started
+        had_state = (
+            bool(self._controllers)
+            or self._network is not None
+            or self._started
+            or self._kernel is not None
+        )
         errors: list[Exception] = []
         server = self._control_server
         if server is not None:
@@ -514,22 +604,36 @@ class Lab:
                 logger.exception("failed to stop control server")
         self._control_server = None
         self._control_service = None
-        for name, controller in list(self._controllers.items()):
+
+        kernel = self._kernel
+        if kernel is not None:
             try:
-                controller.disconnect()
+                kernel.stop()
             except Exception as exc:
                 errors.append(exc)
-                logger.exception("failed to disconnect controller %s", name)
-        self._controllers = {}
-        self._pipelines_installed = False
-        self._ready = False
-        self._started = False
-        if self._network is not None:
-            try:
-                self._network.stop()
-            except Exception as exc:
-                errors.append(exc)
-                logger.exception("failed to stop network")
+                logger.exception("failed to stop experiment kernel")
+            self._kernel = None
+            self._controllers = {}
+            self._pipelines_installed = False
+            self._ready = False
+            self._started = False
+        else:
+            for name, controller in list(self._controllers.items()):
+                try:
+                    controller.disconnect()
+                except Exception as exc:
+                    errors.append(exc)
+                    logger.exception("failed to disconnect controller %s", name)
+            self._controllers = {}
+            self._pipelines_installed = False
+            self._ready = False
+            self._started = False
+            if self._network is not None:
+                try:
+                    self._network.stop()
+                except Exception as exc:
+                    errors.append(exc)
+                    logger.exception("failed to stop network")
         if had_state:
             self._stopped = True
         if errors:

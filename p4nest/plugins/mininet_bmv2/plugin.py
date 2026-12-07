@@ -1,0 +1,105 @@
+"""Mininet + BMv2 环境插件：把四个端口装配成一套完整环境。
+
+Responsibilities:
+    - 声明 ``mininet-bmv2`` 的能力与所需命令。
+    - 为编译器、数据面与控制面提供无状态工厂。
+
+Boundaries:
+    - 不决定生命周期顺序，不写 ``run.json``。
+    - 不在模块导入时加载 Mininet、gRPC 或 P4Runtime。
+
+Thread safety:
+    - 插件实例无共享可变状态；内核每次实验创建一个。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ...build import P4Compiler
+from ...contracts.diagnostics import Diagnostic
+from ...contracts.plugin import PluginManifest
+from ...model.topology import Topology
+from .controlplane import Bmv2ControlPlane
+from .dataplane import MininetDataPlane
+
+MANIFEST = PluginManifest(
+    name="mininet-bmv2",
+    version="0.12.0",
+    contract_version="1.0",
+    switch_types=("bmv2",),
+    capabilities=frozenset(
+        {
+            "compiler",
+            "dataplane",
+            "controlplane",
+            "interactive_cli",
+            "host_exec",
+            "table_read",
+            "table_write",
+        }
+    ),
+    required_commands=("p4c-bm2-ss", "simple_switch_grpc"),
+    description="Mininet + BMv2 环境（迁移期实现）",
+)
+
+
+class MininetBmv2Plugin:
+    """基于 Mininet 与 BMv2 的环境插件。
+
+    Args:
+        p4c: 编译器可执行文件。
+        p4c_args: 追加的编译器参数。
+        timeout: 单次编译超时秒数。
+
+    Invariants:
+        - 声明过的能力都有对应端口工厂。
+        - 每次调用工厂都返回新实例，插件本身不持有运行时状态。
+    """
+
+    manifest = MANIFEST
+
+    def __init__(
+        self,
+        *,
+        p4c: str = "p4c-bm2-ss",
+        p4c_args: Sequence[str] = (),
+        timeout: float = 120.0,
+    ) -> None:
+        """保存编译器选项。"""
+        self._p4c = p4c
+        self._p4c_args = tuple(p4c_args)
+        self._timeout = timeout
+
+    def validate_options(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
+        """复制插件选项；迁移期不解释任何键。"""
+        return dict(options)
+
+    def preflight(
+        self, topology: Topology, options: Mapping[str, Any]
+    ) -> tuple[Diagnostic, ...]:
+        """返回环境诊断；当前不预检。"""
+        return ()
+
+    def compiler(self) -> P4Compiler:
+        """返回 BMv2 编译器端口。"""
+        return P4Compiler(
+            self._p4c,
+            extra_args=self._p4c_args,
+            timeout=self._timeout,
+        )
+
+    def dataplane(self) -> MininetDataPlane:
+        """返回 Mininet 数据面端口。"""
+        return MininetDataPlane()
+
+    def controlplane(self) -> Bmv2ControlPlane:
+        """返回 P4Runtime 控制面端口。"""
+        return Bmv2ControlPlane()
+
+    def probe(self) -> None:
+        """当前不提供抓包探针。"""
+
+
+__all__ = ["MANIFEST", "MininetBmv2Plugin"]
