@@ -166,8 +166,11 @@ class ControlClient:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ControlPlaneError(f"cannot read run.json {path}: {exc}") from exc
         if data.get("status") != "started":
+            status = data.get("status")
             raise ControlPlaneError(
-                f"run.json status is not started: {data.get('status')!r}"
+                f"run.json status is {status!r}; the lab is not running. "
+                "Start it with 'p4nest run --control' for an interactive lab, "
+                "or keep Lab.up() alive from the Python API."
             )
         socket_path = data.get("control_socket")
         if not isinstance(socket_path, str) or not socket_path:

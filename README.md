@@ -54,10 +54,16 @@ p4nest validate --topo <topology.json>
 p4nest doctor
 p4nest build --topo <topology.json> --workdir <dir>
 p4nest run   --topo <topology.json> --workdir <dir> --flows <flows.json>
+p4nest run   --topo <topology.json> --workdir <dir> --flows <flows.json> --control
 p4nest switch list --run <run.json>
 p4nest switch read --run <run.json> --switch <name>
 p4nest switch insert --run <run.json> --switch <name> --entry <entry.json>
 ```
+
+`--control` starts the runtime control service while the interactive Mininet CLI is
+running, so `switch` commands can connect from another terminal. The service is
+stopped when `run` exits; for a long-lived lab, keep a `Lab.up()` process alive from
+the Python API.
 
 ## Library
 

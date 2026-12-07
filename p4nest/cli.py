@@ -81,6 +81,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="apply flows, read back and stop without CLI",
     )
+    run.add_argument(
+        "--control",
+        action="store_true",
+        help="start runtime control service while the Mininet CLI is running",
+    )
     run.add_argument("--quiet", action="store_true", help="suppress info logs")
 
     switch = subparsers.add_parser("switch", help="runtime switch control")
@@ -472,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
             cli=not args.no_cli and not args.read_only,
             read_only=args.read_only,
             force=args.force,
+            control=getattr(args, "control", False),
         )
         if args.read_only:
             _print_reads(result)

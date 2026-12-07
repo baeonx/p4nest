@@ -472,14 +472,20 @@ class Lab:
         cli: bool = True,
         read_only: bool = False,
         force: bool = False,
+        control: bool = False,
     ) -> Mapping[str, object] | None:
         if self._started:
             raise NetworkError("Lab has already started")
         if self._stopped:
             raise NetworkError("Lab has already stopped; create a new Lab")
+        if control and (read_only or not cli):
+            raise ControlPlaneError(
+                "control service requires an interactive CLI "
+                "(cli=True, read_only=False); remove --no-cli/--read-only"
+            )
         result: Mapping[str, object] | None = None
         try:
-            self.up(force=force, start_control=False)
+            self.up(force=force, start_control=control)
             if read_only:
                 result = self.read_flows()
             elif cli:
