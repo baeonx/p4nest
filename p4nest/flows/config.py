@@ -1,25 +1,43 @@
+"""``flows.json`` 的解析、校验与序列化。
+
+Responsibilities:
+    - 把 ``flows.json`` 解析成 ``FlowConfig``，并归一化旧字段别名。
+    - 校验 member/group 引用与表项约束。
+    - 以原子替换的方式写回文件。
+
+Boundaries:
+    - 不应用表项、不连接交换机；应用属于 ``flows.apply``。
+    - 不依赖 protobuf、具体控制器或 Mininet。
+
+Thread safety:
+    - ``FlowConfig`` 不可变；``save`` 依赖临时文件与 ``os.replace``。
+"""
+
 from __future__ import annotations
 
 import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any
 
 from ..errors import FlowError
-from ..p4rt.action_profile import (
+from ..model.table import (
     ActionProfileGroupSpec,
     ActionProfileMemberSpec,
+    TableEntrySpec,
+)
+from .match import serialize_match_value
+from .records import (
     group_from_dict,
     group_to_dict,
     member_from_dict,
     member_to_dict,
 )
-from ..p4rt.entry import TableEntrySpec
-from .match import serialize_match_value
 
 logger = logging.getLogger("p4nest.flows.config")
 
@@ -39,6 +57,7 @@ _ENTRY_FIELDS = {
 
 
 def _object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """把 JSON 键值对转成字典，重复键直接报错。"""
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -48,6 +67,7 @@ def _object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _load_json(path: Path) -> Any:
+    """读取并解析 JSON 文件，把 I/O 与语法错误翻译成 ``FlowError``。"""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -59,6 +79,7 @@ def _load_json(path: Path) -> Any:
 
 
 def _as_mapping(value: Any, context: str) -> dict[str, Any]:
+    """把可选映射复制成字典；``None`` 视为空映射。"""
     if value is None:
         return {}
     if not isinstance(value, Mapping):
@@ -67,6 +88,7 @@ def _as_mapping(value: Any, context: str) -> dict[str, Any]:
 
 
 def _parse_entry(raw: Any, switch: str, index: int) -> TableEntrySpec:
+    """解析并校验一条表项记录，归一化旧字段别名。"""
     context = f"switch {switch} entry {index}"
     if not isinstance(raw, Mapping):
         raise FlowError(f"{context} must be an object")
@@ -133,11 +155,28 @@ def _parse_entry(raw: Any, switch: str, index: int) -> TableEntrySpec:
 
 @dataclass(frozen=True)
 class FlowConfig:
+    """一个 ``flows.json`` 文件的不可变视图。
+
+    Attributes:
+        entries: 交换机名到表项的映射。
+        members: 交换机名到 action profile member 的映射。
+        groups: 交换机名到 action profile group 的映射。
+
+    Invariants:
+        - 所有容器在构造时冻结为只读映射。
+        - 构造完成后立即校验 member/group 引用。
+    """
+
     entries: Mapping[str, tuple[TableEntrySpec, ...]]
     members: Mapping[str, tuple[ActionProfileMemberSpec, ...]] = field(default_factory=dict)
     groups: Mapping[str, tuple[ActionProfileGroupSpec, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """冻结容器并校验记录类型与引用关系。
+
+        Raises:
+            FlowError: 交换机名为空、记录类型错误或引用不存在。
+        """
         entry_groups: dict[str, tuple[TableEntrySpec, ...]] = {}
         for switch, entries in self.entries.items():
             if not isinstance(switch, str) or not switch:
@@ -169,13 +208,35 @@ class FlowConfig:
         self.validate()
 
     @classmethod
-    def from_file(cls, path: Path) -> "FlowConfig":
+    def from_file(cls, path: Path) -> FlowConfig:
+        """从 ``flows.json`` 文件加载配置。
+
+        Args:
+            path: 文件路径。
+
+        Returns:
+            解析并校验后的配置。
+
+        Raises:
+            FlowError: 文件不可读、JSON 非法或记录不合法。
+        """
         path = Path(path)
         data = _load_json(path)
         return cls.from_dict(data)
 
     @classmethod
-    def from_dict(cls, data: Any) -> "FlowConfig":
+    def from_dict(cls, data: Any) -> FlowConfig:
+        """从已解析的 JSON 对象构建配置。
+
+        Args:
+            data: 交换机名到记录列表的映射。
+
+        Returns:
+            解析并校验后的配置。
+
+        Raises:
+            FlowError: 顶层不是对象、记录列表非法或记录字段不合法。
+        """
         if not isinstance(data, Mapping):
             raise FlowError("flows.json must contain a JSON object")
         entries_by_switch: dict[str, tuple[TableEntrySpec, ...]] = {}
@@ -216,15 +277,23 @@ class FlowConfig:
         return cls(entries_by_switch, members_by_switch, groups_by_switch)
 
     def for_switch(self, name: str) -> tuple[TableEntrySpec, ...]:
+        """返回某台交换机的表项；未知交换机返回空元组。"""
         return self.entries.get(name, ())
 
     def members_for_switch(self, name: str) -> tuple[ActionProfileMemberSpec, ...]:
+        """返回某台交换机的 action profile member；未知交换机返回空元组。"""
         return self.members.get(name, ())
 
     def groups_for_switch(self, name: str) -> tuple[ActionProfileGroupSpec, ...]:
+        """返回某台交换机的 action profile group；未知交换机返回空元组。"""
         return self.groups.get(name, ())
 
     def validate(self) -> None:
+        """校验 member/group 的唯一性与表项引用。
+
+        Raises:
+            FlowError: member/group ID 重复，或表项引用了不存在的记录。
+        """
         switches = set(self.entries) | set(self.members) | set(self.groups)
         for switch in switches:
             members = self.members_for_switch(switch)
@@ -243,26 +312,29 @@ class FlowConfig:
                             f"unknown member {member.member_id} in {group.action_profile}"
                         )
             for entry in self.for_switch(switch):
-                if entry.action_profile_member_id is not None:
-                    if not any(
-                        member.member_id == entry.action_profile_member_id
-                        for member in members
-                    ):
-                        raise FlowError(
-                            f"switch {switch}: table {entry.table} references "
-                            f"unknown member {entry.action_profile_member_id}"
-                        )
-                if entry.action_profile_group_id is not None:
-                    if not any(
-                        group.group_id == entry.action_profile_group_id
-                        for group in groups
-                    ):
-                        raise FlowError(
-                            f"switch {switch}: table {entry.table} references "
-                            f"unknown group {entry.action_profile_group_id}"
-                        )
+                member_id = entry.action_profile_member_id
+                if member_id is not None and not any(
+                    member.member_id == member_id for member in members
+                ):
+                    raise FlowError(
+                        f"switch {switch}: table {entry.table} references "
+                        f"unknown member {member_id}"
+                    )
+                group_id = entry.action_profile_group_id
+                if group_id is not None and not any(
+                    group.group_id == group_id for group in groups
+                ):
+                    raise FlowError(
+                        f"switch {switch}: table {entry.table} references "
+                        f"unknown group {group_id}"
+                    )
 
     def to_dict(self) -> dict[str, Any]:
+        """把配置转成 ``flows.json`` 的 JSON 对象。
+
+        Returns:
+            交换机名到记录列表的字典；记录顺序与构造时一致。
+        """
         result: dict[str, Any] = {}
         switches = set(self.entries) | set(self.members) | set(self.groups)
         for switch in switches:
@@ -292,6 +364,16 @@ class FlowConfig:
         return result
 
     def save(self, path: Path) -> None:
+        """把配置原子写回 ``flows.json``。
+
+        先写同目录临时文件，再用 ``os.replace`` 覆盖目标，避免半成品。
+
+        Args:
+            path: 目标文件路径。
+
+        Raises:
+            FlowError: 路径是目录、目录不可创建或写入失败。
+        """
         path = Path(path)
         if path.exists() and path.is_dir():
             raise FlowError(f"flows path is a directory: {path}")

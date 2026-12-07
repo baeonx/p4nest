@@ -1,8 +1,7 @@
-"""M0 characterization tests for flows.json parsing.
+"""``flows.json`` 解析的表征测试。
 
-These tests pin the accepted record shapes, legacy aliases and validation
-errors of ``FlowConfig`` before ``flows/`` is switched to the neutral table
-model.
+锁定 ``FlowConfig`` 接受的记录形态、旧字段别名与校验错误，
+确保流表组件迁移到 ``model.table`` 后行为不变。
 """
 
 from __future__ import annotations

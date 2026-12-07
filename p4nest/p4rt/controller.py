@@ -384,6 +384,18 @@ class Bmv2Controller:
         with self._write_lock:
             self._write_prepared_batch(prepared, rollback_on_error=False)
 
+    def write_member(self, member: ActionProfileMemberSpec) -> None:
+        """插入一个 action profile member。
+
+        对应 ``ControlChannel.write_member`` 的插入语义；后端不支持
+        upsert，重复 ID 由交换机拒绝。
+        """
+        self.write_action_profile_member(member, p4runtime.Update.INSERT)
+
+    def write_group(self, group: ActionProfileGroupSpec) -> None:
+        """插入一个 action profile group。"""
+        self.write_action_profile_group(group, p4runtime.Update.INSERT)
+
     def _write_action_profile_entity(self, entity: Any, update_type: int) -> None:
         self._require_connected()
         assert self._stub is not None
