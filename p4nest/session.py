@@ -5,7 +5,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from .build import BuildManager, BuildReport, P4Compiler
+from .build import BuildManager, BuildReport
+from .contracts.plugin import EnvironmentPlugin
 from .errors import (
     BuildError,
     ControlPlaneError,
@@ -25,10 +26,31 @@ PathLike = str | Path
 
 
 class Lab:
+    """一次实验的门面：选择插件、构建、启动并暴露控制面。
+
+    Args:
+        topology: 已解析拓扑。
+        plugin: 插件名、``EnvironmentPlugin`` 实例，或 None；
+            None 表示默认 ``mininet-bmv2``。其余参数保持旧版语义。
+
+    Responsibilities:
+        - 把拓扑与选项交给计划构建器。
+        - 通过插件编译器构建产物，并驱动实验内核。
+        - 保留旧版 build/start/connect 方法作为 Mininet 兼容路径。
+
+    Boundaries:
+        - 不直接 import Mininet、gRPC 或 P4Runtime。
+        - 不实现编译、网络或表项编码。
+
+    Thread safety:
+        - 每个 ``Lab`` 实例只服务一次实验；不保证并发调用。
+    """
+
     def __init__(
         self,
         topology: Topology,
         *,
+        plugin: str | EnvironmentPlugin | None = None,
         workdir: PathLike | None = None,
         program: PathLike | None = None,
         p4info: PathLike | None = None,
@@ -73,6 +95,7 @@ class Lab:
         self.log_dir = log_dir
         self.pcap_dir = pcap_dir
         self.quiet = quiet
+        self._plugin = self._resolve_plugin(plugin, p4c=p4c, p4c_args=p4c_args)
 
         self._resolver = PathResolver(self.workdir, topology.source.parent)
         self._switches = SwitchCollection(topology.switches)
@@ -93,6 +116,59 @@ class Lab:
         self._stopped = False
         self._kernel: object | None = None
 
+    @staticmethod
+    def _resolve_plugin(
+        plugin: str | EnvironmentPlugin | None,
+        *,
+        p4c: str,
+        p4c_args: Sequence[str],
+    ) -> EnvironmentPlugin:
+        """按名称或实例选择环境插件。
+
+        Args:
+            plugin: 插件名、插件实例或 None。
+            p4c: 默认 Mininet 插件使用的编译器。
+            p4c_args: 默认 Mininet 插件的附加编译参数。
+
+        Returns:
+            已通过 manifest/契约校验的插件实例。
+
+        Raises:
+            PluginNotFoundError: 名称未知或模块无法导入。
+            PluginContractError: 契约版本不兼容。
+            ConfigurationError: 传入的对象不是 EnvironmentPlugin。
+        """
+        if plugin is None:
+            from .plugins.mininet_bmv2 import MininetBmv2Plugin
+
+            return MininetBmv2Plugin(p4c=p4c, p4c_args=p4c_args)
+        if isinstance(plugin, str):
+            from .kernel import PluginRegistry
+
+            resolved = PluginRegistry().resolve(plugin)
+            if resolved.manifest.name == "mininet-bmv2":
+                from .plugins.mininet_bmv2 import MininetBmv2Plugin
+
+                return MininetBmv2Plugin(p4c=p4c, p4c_args=p4c_args)
+            return resolved
+        if not isinstance(plugin, EnvironmentPlugin):
+            from .kernel.errors import ConfigurationError
+
+            raise ConfigurationError(
+                "plugin must be a plugin name or an EnvironmentPlugin instance"
+            )
+        return plugin
+
+    @property
+    def plugin(self) -> EnvironmentPlugin:
+        """返回本次实验使用的环境插件。"""
+        return self._plugin
+
+    @property
+    def plugin_name(self) -> str:
+        """返回本次实验使用的插件名。"""
+        return self._plugin.manifest.name
+
     @classmethod
     def from_topology(
         cls,
@@ -100,6 +176,7 @@ class Lab:
         *,
         workdir: PathLike | None = None,
         name: str | None = None,
+        plugin: str | EnvironmentPlugin | None = None,
         program: PathLike | None = None,
         p4info: PathLike | None = None,
         p4_source: PathLike | None = None,
@@ -117,10 +194,27 @@ class Lab:
         pcap_dir: PathLike | None = None,
         quiet: bool = False,
     ) -> "Lab":
+        """从 ``topology.json`` 创建 ``Lab``。
+
+        Args:
+            path: 拓扑文件路径。
+            workdir: 工作目录；缺省由拓扑解析。
+            name: 覆盖拓扑名。
+            plugin: 插件名、插件实例或 None。
+            其余参数保持旧版语义。
+
+        Returns:
+            新的 ``Lab`` 实例。
+
+        Raises:
+            PathResolutionError: 拓扑文件不存在。
+            TopologyError: 拓扑 JSON 或字段非法。
+        """
         topology = Topology.from_file(path, workdir=workdir, name=name)
         return cls(
             topology,
             workdir=workdir,
+            plugin=plugin,
             program=program,
             p4info=p4info,
             p4_source=p4_source,
@@ -266,12 +360,19 @@ class Lab:
     def build(self, *, force: bool = False) -> BuildReport:
         self._ensure_buildable()
         plan = self._make_plan()
-        manager = BuildManager(
-            P4Compiler(self.p4c, extra_args=self.p4c_args),
-            mode=self.build_mode,
-            force=force,
-        )
-        report = manager.build(plan)
+        compiler = self._plugin.compiler()
+        if compiler is None:
+            if plan.programs:
+                raise BuildError(
+                    f"plugin {self.plugin_name!r} does not provide a compiler"
+                )
+            report = BuildReport(())
+        else:
+            report = BuildManager(
+                compiler,
+                mode=self.build_mode,
+                force=force,
+            ).build(plan)
         self._plan = plan
         self._report = report
         self._dirty = False
@@ -282,6 +383,10 @@ class Lab:
             raise NetworkError("Lab has already stopped; create a new Lab")
         if self._started:
             raise NetworkError("Lab has already started")
+        if self.plugin_name != "mininet-bmv2":
+            raise NetworkError(
+                "Lab.start() is legacy; use Lab.up() with this plugin"
+            )
         if self._dirty or self._plan is None:
             self.build()
         elif not all(self._artifacts_ok(program) for program in self.plan.programs):
@@ -320,6 +425,10 @@ class Lab:
             raise NetworkError("Lab.start() must be called before connect()")
         if not self._ready:
             raise NetworkError("Lab.wait_ready() must be called before connect()")
+        if self.plugin_name != "mininet-bmv2":
+            raise NetworkError(
+                "Lab.connect() is legacy; use Lab.up() with this plugin"
+            )
         if self._controllers and all(
             controller.connected for controller in self._controllers.values()
         ):
@@ -350,6 +459,10 @@ class Lab:
 
     def install_pipelines(self) -> None:
         self._ensure_connected()
+        if self.plugin_name != "mininet-bmv2":
+            raise NetworkError(
+                "Lab.install_pipelines() is legacy; use Lab.up() with this plugin"
+            )
         if self._pipelines_installed:
             raise ControlPlaneError("pipelines are already installed")
         for name, switch in self.plan.switches.items():
@@ -478,33 +591,39 @@ class Lab:
         start_control: bool,
     ) -> None:
         """通过 ``ExperimentKernel`` 启动一次实验。"""
-        from .build import BuildManager, P4Compiler
         from .control.server import default_socket_path
         from .flows.apply import apply_flows
         from .flows.config import FlowConfig
         from .kernel import ExperimentKernel, LabConfig
-        from .plugins.mininet_bmv2 import (
-            Bmv2Channel,
-            MininetBmv2Plugin,
-            MininetHandle,
-        )
+        from .model.run import RunStore
+        from .plugins.mininet_bmv2 import Bmv2Channel
         from .shell.lab import artifacts_by_switch
 
         plan = self._make_plan()
         self._plan = plan
         self._dirty = False
-        compiler = P4Compiler(self.p4c, extra_args=self.p4c_args)
-        self._report = BuildManager(
-            compiler, mode=self.build_mode, force=force
-        ).build(plan)
+        compiler = self._plugin.compiler()
+        if compiler is None:
+            if plan.programs:
+                raise BuildError(
+                    f"plugin {self.plugin_name!r} does not provide a compiler"
+                )
+            self._report = BuildReport(())
+            artifacts: dict[str, object] = {}
+        else:
+            self._report = BuildManager(
+                compiler, mode=self.build_mode, force=force
+            ).build(plan)
+            artifacts = artifacts_by_switch(plan, compiler)
 
         self._control_socket = default_socket_path(plan.log_dir)
         self._flows_path = None
         if flows is not None and not isinstance(flows, FlowConfig):
             self._flows_path = self._resolve_flow_path(flows)
 
-        plugin = MininetBmv2Plugin(p4c=self.p4c, p4c_args=self.p4c_args)
+        plugin = self._plugin
         config = LabConfig(
+            plugin=self.plugin_name,
             workdir=self.workdir,
             build=self.build_mode,
             program=self.program,
@@ -522,21 +641,36 @@ class Lab:
                 "control_socket": str(self._control_socket),
             },
         )
-        kernel = ExperimentKernel(plugin, config, topology=self.topology)
+        # 迁移期：Mininet 数据面仍由网络自身写 run.json，避免双写；
+        # 其他插件（如 fake）由内核写。M10 统一去掉网络写入。
+        run_store = (
+            None
+            if self.plugin_name == "mininet-bmv2"
+            else RunStore(plan.log_dir)
+        )
+        kernel = ExperimentKernel(
+            plugin,
+            config,
+            topology=self.topology,
+            run_store=run_store,
+        )
         self._kernel = kernel
         kernel.bind_plan(self.topology, plan)
-        kernel.mark_built(self._report, artifacts_by_switch(plan, compiler))
+        kernel.mark_built(self._report, artifacts)
         kernel.start()
         handle = kernel.handle
-        self._network = handle.network if isinstance(handle, MininetHandle) else None
+        self._network = getattr(handle, "network", None)
         self._started = True
         kernel.wait_ready()
         self._ready = True
         kernel.connect()
         self._controllers = {
-            name: channel.controller
+            name: (
+                channel.controller
+                if isinstance(channel, Bmv2Channel)
+                else channel
+            )
             for name, channel in kernel.channels.items()
-            if isinstance(channel, Bmv2Channel)
         }
         kernel.install()
         self._pipelines_installed = True

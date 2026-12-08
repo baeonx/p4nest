@@ -124,6 +124,16 @@ def test_resolve_returns_a_new_instance_each_time(monkeypatch):
     assert len(calls) == 2
 
 
+def test_builtin_plugins_resolve_without_entry_points():
+    registry = PluginRegistry(entry_points=lambda: ())
+
+    fake = registry.resolve("fake")
+    mininet = registry.resolve("mininet-bmv2")
+
+    assert fake.manifest.name == "fake"
+    assert mininet.manifest.name == "mininet-bmv2"
+
+
 def test_owner_of_switch_type_reports_conflicts(monkeypatch):
     plugins = {
         "a.module": SimpleNamespace(plugin=lambda: FakePlugin(switch_types=("shared",))),

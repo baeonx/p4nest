@@ -22,4 +22,10 @@ __all__ = [
     "MininetBmv2Plugin",
     "MininetDataPlane",
     "MininetHandle",
+    "plugin",
 ]
+
+
+def plugin() -> MininetBmv2Plugin:
+    """返回一个新的 Mininet + BMv2 插件实例。"""
+    return MininetBmv2Plugin()
