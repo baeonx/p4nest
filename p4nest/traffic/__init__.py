@@ -5,16 +5,18 @@ from .packet import Packet, PacketBuilder
 from .parser import PacketParser
 from .probe import PacketProbe
 from .result import CaptureResult, PacketResult, ProbeResult
+from .service import TrafficService
 
 __all__ = [
-    "TrafficError",
+    "CaptureResult",
     "Header",
-    "PacketBuilder",
     "Packet",
-    "PacketParser",
+    "PacketBuilder",
     "PacketFilter",
+    "PacketParser",
     "PacketProbe",
     "PacketResult",
-    "CaptureResult",
     "ProbeResult",
+    "TrafficError",
+    "TrafficService",
 ]

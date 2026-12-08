@@ -2,7 +2,7 @@
 
 Responsibilities:
     - 声明 ``mininet-bmv2`` 的能力与所需命令。
-    - 为编译器、数据面与控制面提供无状态工厂。
+    - 为编译器、数据面、控制面与探针提供无状态工厂。
 
 Boundaries:
     - 不决定生命周期顺序，不写 ``run.json``。
@@ -23,6 +23,7 @@ from ...model.topology import Topology
 from .compiler import P4Compiler
 from .controlplane import Bmv2ControlPlane
 from .dataplane import MininetDataPlane
+from .probe import MininetProbe
 
 MANIFEST = PluginManifest(
     name="mininet-bmv2",
@@ -34,15 +35,17 @@ MANIFEST = PluginManifest(
             "compiler",
             "dataplane",
             "controlplane",
+            "probe",
             "interactive_cli",
             "host_exec",
             "table_read",
             "table_write",
             "action_profile",
             "packet_out",
+            "pcap",
         }
     ),
-    required_commands=("p4c-bm2-ss", "simple_switch_grpc"),
+    required_commands=("p4c-bm2-ss", "simple_switch_grpc", "tcpdump", "mnexec"),
     description="Mininet + BMv2 环境（迁移期实现）",
 )
 
@@ -100,8 +103,9 @@ class MininetBmv2Plugin:
         """返回 P4Runtime 控制面端口。"""
         return Bmv2ControlPlane()
 
-    def probe(self) -> None:
-        """当前不提供抓包探针。"""
+    def probe(self) -> MininetProbe:
+        """返回 Mininet 抓包与主机注入探针。"""
+        return MininetProbe()
 
 
 __all__ = ["MANIFEST", "MininetBmv2Plugin"]

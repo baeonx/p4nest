@@ -14,14 +14,17 @@ from __future__ import annotations
 from .controlplane import Bmv2Channel, Bmv2ControlPlane
 from .dataplane import MininetDataPlane, MininetHandle
 from .plugin import MANIFEST, MininetBmv2Plugin
+from .probe import MininetCaptureHandle, MininetProbe
 
 __all__ = [
     "MANIFEST",
     "Bmv2Channel",
     "Bmv2ControlPlane",
     "MininetBmv2Plugin",
+    "MininetCaptureHandle",
     "MininetDataPlane",
     "MininetHandle",
+    "MininetProbe",
     "plugin",
 ]
 
