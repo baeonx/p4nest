@@ -31,7 +31,7 @@ class P4InfoHelper:
         }
 
     @classmethod
-    def from_file(cls, path: Path) -> "P4InfoHelper":
+    def from_file(cls, path: Path) -> P4InfoHelper:
         path = Path(path)
         try:
             data = path.read_bytes()

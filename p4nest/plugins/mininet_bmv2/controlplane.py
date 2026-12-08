@@ -42,7 +42,7 @@ class Bmv2Channel:
         endpoint: 该交换机的控制端点。
         request_dump: 可选的 P4Runtime 请求转储路径。
         controller_factory: 可选的控制器工厂；缺省使用
-            :class:`p4nest.p4rt.Bmv2Controller`。
+            :class:`plugins.mininet_bmv2.controller.Bmv2Controller`。
 
     Invariants:
         - ``close`` 幂等。
@@ -194,8 +194,8 @@ class Bmv2ControlPlane:
 
 
 def _default_controller(*, name: str, address: str, device_id: int, request_dump: Path | None) -> Any:
-    """延迟导入 ``Bmv2Controller``。"""
-    from ...p4rt import Bmv2Controller
+    """延迟导入插件内的 ``Bmv2Controller``。"""
+    from .controller import Bmv2Controller
 
     return Bmv2Controller(
         name=name,

@@ -155,7 +155,7 @@ def prepare(monkeypatch, tmp_path):
         "p4nest.control.server.default_socket_path",
         lambda log_dir: tmp_path / "control.sock",
     )
-    monkeypatch.setattr("p4nest.p4rt.Bmv2Controller", FakeController)
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.controller.Bmv2Controller", FakeController)
     return lab, plan, network, events
 
 
@@ -175,7 +175,7 @@ def test_up_starts_network_connects_and_installs_pipeline(monkeypatch, tmp_path)
 
 def test_up_stops_network_when_connect_fails(monkeypatch, tmp_path):
     lab, _, _, events = prepare(monkeypatch, tmp_path)
-    monkeypatch.setattr("p4nest.p4rt.Bmv2Controller", FailingController)
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.controller.Bmv2Controller", FailingController)
 
     with pytest.raises(ControlPlaneError, match="cannot connect"):
         lab.up(start_control=False)

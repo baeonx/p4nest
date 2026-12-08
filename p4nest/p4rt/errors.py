@@ -9,12 +9,12 @@ def rpc_error_text(exc: Any) -> str:
     if hasattr(exc, "code"):
         try:
             code = exc.code().name
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - 第三方异常对象形状不固定
             pass
     if hasattr(exc, "details"):
         try:
             details = exc.details() or details
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - 第三方异常对象形状不固定
             pass
     return f"{code}: {details}"
 
