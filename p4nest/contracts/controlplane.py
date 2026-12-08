@@ -102,8 +102,14 @@ class ControlChannel(Protocol):
     def write_member(self, member: "ActionProfileMemberSpec") -> None:
         """插入或更新一个 action profile member。"""
 
+    def delete_member(self, member: "ActionProfileMemberSpec") -> None:
+        """删除一个 action profile member。"""
+
     def write_group(self, group: "ActionProfileGroupSpec") -> None:
         """插入或更新一个 action profile group。"""
+
+    def delete_group(self, group: "ActionProfileGroupSpec") -> None:
+        """删除一个 action profile group。"""
 
     def read_members(
         self, action_profile: str | None = None

@@ -18,7 +18,7 @@ import re
 
 from .errors import PluginContractError
 
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "1.1"
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)$")
 

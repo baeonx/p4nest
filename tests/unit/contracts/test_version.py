@@ -6,12 +6,12 @@ from p4nest.contracts import CONTRACT_VERSION, ensure_contract_compatible
 from p4nest.contracts.errors import PluginContractError
 
 
-def test_contract_version_is_frozen_at_1_0() -> None:
-    assert CONTRACT_VERSION == "1.0"
+def test_contract_version_is_frozen_at_1_1() -> None:
+    assert CONTRACT_VERSION == "1.1"
 
 
 def test_same_version_is_compatible() -> None:
-    ensure_contract_compatible("1.0")
+    ensure_contract_compatible("1.1")
 
 
 def test_older_minor_is_compatible() -> None:
@@ -20,7 +20,7 @@ def test_older_minor_is_compatible() -> None:
 
 def test_newer_minor_is_rejected() -> None:
     with pytest.raises(PluginContractError) as excinfo:
-        ensure_contract_compatible("1.1", kernel_version="1.0")
+        ensure_contract_compatible("1.2", kernel_version="1.1")
 
     assert excinfo.value.code == "contract-version-mismatch"
 
