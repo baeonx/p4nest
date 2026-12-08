@@ -360,6 +360,103 @@ def _validate_links(
     return issues
 
 
+def _parse_host_spec(name: str, raw: Any, *, source: Path) -> HostSpec:
+    """把 ``hosts.<name>`` 的对象解析成 :class:`HostSpec`。
+
+    Args:
+        name: 主机名。
+        raw: JSON 中的主机对象。
+        source: 拓扑文件路径，仅用于错误信息。
+
+    Returns:
+        解析后的主机值对象。
+
+    Raises:
+        TopologyError: 字段类型不符，或 ``ip`` 缺失。
+    """
+    entry = _require_mapping(raw, f"{source}: hosts.{name}")
+    ip = entry.get("ip")
+    if not isinstance(ip, str):
+        raise TopologyError(f"{source}: hosts.{name}.ip must be a string")
+    return HostSpec(
+        name=name,
+        ip=ip.strip(),
+        mac=_optional_str(entry.get("mac"), f"hosts.{name}.mac"),
+        commands=_parse_commands(
+            entry.get("commands"), f"hosts.{name}.commands"
+        ),
+    )
+
+
+def _parse_switch_spec(name: str, raw: Any, *, source: Path) -> SwitchSpec:
+    """把 ``switches.<name>`` 的对象解析成 :class:`SwitchSpec`。
+
+    Args:
+        name: 交换机名。
+        raw: JSON 中的交换机对象。
+        source: 拓扑文件路径，仅用于错误信息。
+
+    Returns:
+        解析后的交换机值对象。
+
+    Raises:
+        TopologyError: 字段类型不符，或映射结构非法。
+    """
+    entry = _require_mapping(raw, f"{source}: switches.{name}")
+    priority_queues = entry.get("priority_queues")
+    if priority_queues is not None and not isinstance(
+        priority_queues, (str, int)
+    ):
+        raise TopologyError(
+            f"{source}: switches.{name}.priority_queues "
+            "must be a string or integer"
+        )
+    if "runtime_json" in entry:
+        logger.warning(
+            "%s: switches.%s.runtime_json is ignored; use "
+            "'p4nest migrate-runtime' to convert it to flows.json",
+            source,
+            name,
+        )
+    return SwitchSpec(
+        name=name,
+        switch_type=_optional_str(
+            entry.get("switch_type"), f"switches.{name}.switch_type"
+        ),
+        p4_source=_optional_str(
+            entry.get("p4_source"), f"switches.{name}.p4_source"
+        ),
+        program=_optional_str(
+            entry.get("program"), f"switches.{name}.program"
+        ),
+        p4=_optional_str(entry.get("p4"), f"switches.{name}.p4"),
+        p4info=_optional_str(
+            entry.get("p4info"), f"switches.{name}.p4info"
+        ),
+        bmv2_exe=_optional_str(
+            entry.get("bmv2_exe"), f"switches.{name}.bmv2_exe"
+        ),
+        cpu_port=_optional_int(
+            entry.get("cpu_port"), f"switches.{name}.cpu_port"
+        ),
+        priority_queues=(
+            str(priority_queues) if priority_queues is not None else None
+        ),
+        grpc_port=_optional_int(
+            entry.get("grpc_port"), f"switches.{name}.grpc_port"
+        ),
+        thrift_port=_optional_int(
+            entry.get("thrift_port"), f"switches.{name}.thrift_port"
+        ),
+        device_id=_optional_int(
+            entry.get("device_id"), f"switches.{name}.device_id"
+        ),
+        cli_input=_optional_str(
+            entry.get("cli_input"), f"switches.{name}.cli_input"
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class Topology:
     """一次实验的完整拓扑。
@@ -449,77 +546,16 @@ class Topology:
         for host_name, host_value in hosts_raw.items():
             if not isinstance(host_name, str) or _NAME_RE.match(host_name):
                 raise TopologyError(f"{source}: invalid host name {host_name!r}")
-            entry = _require_mapping(host_value, f"{source}: hosts.{host_name}")
-            ip = entry.get("ip")
-            if not isinstance(ip, str):
-                raise TopologyError(f"{source}: hosts.{host_name}.ip must be a string")
-            hosts[host_name] = HostSpec(
-                name=host_name,
-                ip=ip.strip(),
-                mac=_optional_str(entry.get("mac"), f"hosts.{host_name}.mac"),
-                commands=_parse_commands(
-                    entry.get("commands"), f"hosts.{host_name}.commands"
-                ),
+            hosts[host_name] = _parse_host_spec(
+                host_name, host_value, source=source
             )
 
         switches: dict[str, SwitchSpec] = {}
         for switch_name, switch_value in switches_raw.items():
             if not isinstance(switch_name, str) or _NAME_RE.match(switch_name):
                 raise TopologyError(f"{source}: invalid switch name {switch_name!r}")
-            entry = _require_mapping(
-                switch_value, f"{source}: switches.{switch_name}"
-            )
-            priority_queues = entry.get("priority_queues")
-            if priority_queues is not None and not isinstance(
-                priority_queues, (str, int)
-            ):
-                raise TopologyError(
-                    f"{source}: switches.{switch_name}.priority_queues "
-                    "must be a string or integer"
-                )
-            if "runtime_json" in entry:
-                logger.warning(
-                    "%s: switches.%s.runtime_json is ignored; use "
-                    "'p4nest migrate-runtime' to convert it to flows.json",
-                    source,
-                    switch_name,
-                )
-            switches[switch_name] = SwitchSpec(
-                name=switch_name,
-                switch_type=_optional_str(
-                    entry.get("switch_type"), f"switches.{switch_name}.switch_type"
-                ),
-                p4_source=_optional_str(
-                    entry.get("p4_source"), f"switches.{switch_name}.p4_source"
-                ),
-                program=_optional_str(
-                    entry.get("program"), f"switches.{switch_name}.program"
-                ),
-                p4=_optional_str(entry.get("p4"), f"switches.{switch_name}.p4"),
-                p4info=_optional_str(
-                    entry.get("p4info"), f"switches.{switch_name}.p4info"
-                ),
-                bmv2_exe=_optional_str(
-                    entry.get("bmv2_exe"), f"switches.{switch_name}.bmv2_exe"
-                ),
-                cpu_port=_optional_int(
-                    entry.get("cpu_port"), f"switches.{switch_name}.cpu_port"
-                ),
-                priority_queues=(
-                    str(priority_queues) if priority_queues is not None else None
-                ),
-                grpc_port=_optional_int(
-                    entry.get("grpc_port"), f"switches.{switch_name}.grpc_port"
-                ),
-                thrift_port=_optional_int(
-                    entry.get("thrift_port"), f"switches.{switch_name}.thrift_port"
-                ),
-                device_id=_optional_int(
-                    entry.get("device_id"), f"switches.{switch_name}.device_id"
-                ),
-                cli_input=_optional_str(
-                    entry.get("cli_input"), f"switches.{switch_name}.cli_input"
-                ),
+            switches[switch_name] = _parse_switch_spec(
+                switch_name, switch_value, source=source
             )
 
         links = tuple(
