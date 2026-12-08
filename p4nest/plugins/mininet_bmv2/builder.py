@@ -3,7 +3,8 @@
 Responsibilities:
     - 创建 Mininet 拓扑、交换机、主机与链路。
     - 启动 BMv2 进程并等待控制面就绪。
-    - 迁移期仍由网络自身写 ``run.json``。
+    - 默认由网络自身写 ``run.json``；内核接管写入时用
+      ``write_run_json=False`` 关闭。
 
 Boundaries:
     - 不编译 P4、不安装表项、不实现控制面协议。
@@ -224,8 +225,20 @@ class MininetNetwork:
         *,
         flows_path: str | Path | None = None,
         control_socket: str | Path | None = None,
+        write_run_json: bool = True,
     ) -> None:
-        """保存计划、Mininet 对象与运行目录。"""
+        """保存计划、Mininet 对象与运行目录。
+
+        Args:
+            plan: 后端中立的拓扑计划。
+            net: 已构建但未启动的 Mininet 网络。
+            switches: 交换机名到运行实例的映射。
+            hosts: 主机名到运行实例的映射。
+            flows_path: 可选初始 ``flows.json`` 路径。
+            control_socket: 可选运行时控制 socket 路径。
+            write_run_json: 是否由网络自身写 ``run.json``；内核接管时传
+                ``False``。
+        """
         self.plan = plan
         self.net = net
         self.switches = dict(switches)
@@ -234,6 +247,7 @@ class MininetNetwork:
         self.pcap_dir = plan.pcap_dir
         self.flows_path = Path(flows_path).resolve() if flows_path is not None else None
         self.control_socket = str(control_socket) if control_socket is not None else None
+        self._persist_run_json = write_run_json
 
         self._state = "NEW"
         self._lifecycle_lock = threading.RLock()
@@ -249,7 +263,7 @@ class MininetNetwork:
         return self._state
 
     def start(self) -> None:
-        """创建目录、启动网络并写 ``run.json``。
+        """创建目录、启动网络，并按配置写 ``run.json``。
 
         Raises:
             PrerequisiteError: 环境不满足 Mininet 要求。
@@ -364,7 +378,7 @@ class MininetNetwork:
             raise error
 
     def stop(self) -> None:
-        """停止网络并写 ``run.json``；幂等。
+        """停止网络，并按配置写 ``run.json``；幂等。
 
         Raises:
             NetworkError: 停止过程中有资源清理失败。
@@ -595,7 +609,9 @@ class MininetNetwork:
     def _write_run_json(
         self, status: str, error: str | None = None
     ) -> None:
-        """原子写入 ``run.json``。"""
+        """按配置原子写入 ``run.json``。"""
+        if not self._persist_run_json:
+            return
         if not self.log_dir.exists():
             return
         switches: dict[str, dict[str, object]] = {}
@@ -672,6 +688,7 @@ def build_network(
     flows_path: str | Path | None = None,
     control_socket: str | Path | None = None,
     options: Mapping[str, object] | None = None,
+    write_run_json: bool = True,
 ) -> MininetNetwork:
     """按计划构建并返回 ``MininetNetwork``。
 
@@ -680,6 +697,8 @@ def build_network(
         flows_path: 可选初始 ``flows.json``。
         control_socket: 可选运行时控制 socket。
         options: 已由插件校验的选项；缺省使用 BMv2 默认值。
+        write_run_json: 是否由网络自身写 ``run.json``；内核接管时传
+            ``False``。
 
     Raises:
         NetworkError: 节点名不安全、端口重复或链路配置非法。
@@ -704,4 +723,5 @@ def build_network(
         hosts,
         flows_path=flows_path,
         control_socket=control_socket,
+        write_run_json=write_run_json,
     )

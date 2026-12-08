@@ -50,6 +50,7 @@ class LabConfig:
         allow_external_outputs: 是否允许产物落在工作区外。
         log_dir: 运行日志目录。
         pcap_dir: 抓包目录。
+        control_socket: 运行时控制 socket 路径；未启用控制服务时为 ``None``。
         quiet: 是否抑制交互输出。
         timeout: 等待就绪或控制操作的最长秒数。
 
@@ -71,6 +72,7 @@ class LabConfig:
     allow_external_outputs: bool = False
     log_dir: str | Path | None = None
     pcap_dir: str | Path | None = None
+    control_socket: str | Path | None = None
     quiet: bool = False
     timeout: float = 30.0
 

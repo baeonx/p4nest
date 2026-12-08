@@ -700,18 +700,15 @@ class Lab:
             allow_external_outputs=self.allow_external_outputs,
             log_dir=plan.log_dir,
             pcap_dir=plan.pcap_dir,
+            control_socket=self._control_socket,
             quiet=self.quiet,
             timeout=10.0,
             plugin_options=plugin_options,
         )
         config = prepare_plugin_options(config, plugin)
-        # 迁移期：Mininet 数据面仍由网络自身写 run.json，避免双写；
-        # 其他插件（如 fake）由内核写。M10 统一去掉网络写入。
-        run_store = (
-            None
-            if self.plugin_name == "mininet-bmv2"
-            else RunStore(plan.log_dir)
-        )
+        # run.json 由内核独占写入；Mininet 数据面通过 write_run_json=False
+        # 关闭自己的兼容写入。旧 Lab.start() 仍走 builder 默认写入。
+        run_store = RunStore(plan.log_dir)
         kernel = ExperimentKernel(
             plugin,
             config,

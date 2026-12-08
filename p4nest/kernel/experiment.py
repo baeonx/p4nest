@@ -399,13 +399,18 @@ class ExperimentKernel:
         flows_path = (
             Path(self._config.flows) if self._config.flows is not None else None
         )
+        control_socket = (
+            Path(self._config.control_socket)
+            if self._config.control_socket is not None
+            else None
+        )
         return DataPlaneRequest(
             plan=self._plan,
             run_dir=run_dir,
             log_dir=log_dir,
             pcap_dir=pcap_dir,
             flows_path=flows_path,
-            control_socket=None,
+            control_socket=control_socket,
             options=self._config.plugin_options,
         )
 
@@ -436,20 +441,21 @@ class ExperimentKernel:
             log_dir=_path_str(self._config.log_dir),
             pcap_dir=_path_str(self._config.pcap_dir),
             flows_path=_path_str(self._config.flows),
-            control_socket=None,
+            control_socket=_path_str(self._config.control_socket),
             error=self._error,
             switches=self._switch_records(),
             hosts=self._host_records(),
         )
 
     def _switch_records(self) -> dict[str, dict[str, Any]]:
-        """从 ``DataPlaneInfo`` 提取交换机运行字段。"""
+        """从 ``DataPlaneInfo`` 提取交换机运行字段，并回填计划中的兼容字段。"""
         info = self.info
         if info is None:
             return {}
+        planned = getattr(self._plan, "switches", {}) or {}
         records: dict[str, dict[str, Any]] = {}
         for name, runtime in info.switches.items():
-            records[name] = _switch_record(runtime)
+            records[name] = _switch_record(runtime, planned.get(name))
         return records
 
     def _host_records(self) -> dict[str, dict[str, Any]]:
@@ -466,8 +472,19 @@ class ExperimentKernel:
         return records
 
 
-def _switch_record(runtime: SwitchRuntime) -> dict[str, Any]:
-    """把一台交换机的运行记录转成可 JSON 化的字典。"""
+def _switch_record(
+    runtime: SwitchRuntime, planned: Any | None = None
+) -> dict[str, Any]:
+    """把一台交换机的运行记录转成可 JSON 化的字典。
+
+    Args:
+        runtime: 数据面回填的运行时记录。
+        planned: 可选的计划交换机；用于补齐旧 ``run.json`` 的
+            ``program``/``p4info_path`` 等兼容字段。
+
+    Returns:
+        可直接写入 ``run.json`` 的交换机字典。
+    """
     metadata = dict(runtime.metadata)
     switch_type = metadata.pop("switch_type", None)
     record: dict[str, Any] = {
@@ -483,6 +500,16 @@ def _switch_record(runtime: SwitchRuntime) -> dict[str, Any]:
         "console_log": _path_str(runtime.console_log),
     }
     record.update(metadata)
+    if planned is not None:
+        program = getattr(planned, "program_plan", None)
+        record.setdefault("program", getattr(program, "name", None))
+        record.setdefault("group", getattr(planned, "group", None))
+        record.setdefault(
+            "p4info_path", _path_str(getattr(program, "p4info_path", None))
+        )
+        record.setdefault(
+            "json_path", _path_str(getattr(program, "json_path", None))
+        )
     return record
 
 

@@ -43,6 +43,7 @@ class FakeNetwork:
         self.switches = {"s1": FakeSwitch()}
         self.hosts = {"h1": FakeHost()}
         self.net = FakeCli()
+        self.log_dir = Path("/logs")
         self.calls = []
 
     def start(self) -> None:
@@ -85,6 +86,7 @@ def test_handle_info_projects_switches_and_hosts():
     }
     assert info.hosts["h1"].pid == 123
     assert info.hosts["h1"].interface == "h1-eth0"
+    assert info.hosts["h1"].log_file == Path("/logs/hosts/h1.log")
 
 
 def test_handle_wait_ready_and_serve_delegate():
@@ -110,11 +112,12 @@ def test_dataplane_start_builds_and_starts_network(tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket, options):
+    def factory(plan, *, flows_path, control_socket, options, write_run_json):
         seen["plan"] = plan
         seen["flows_path"] = flows_path
         seen["control_socket"] = control_socket
         seen["options"] = options
+        seen["write_run_json"] = write_run_json
         return network
 
     plan = object()
@@ -126,8 +129,24 @@ def test_dataplane_start_builds_and_starts_network(tmp_path):
     assert seen["flows_path"] is None
     assert seen["control_socket"] is None
     assert seen["options"] == {"grpc_base": 60001}
+    assert seen["write_run_json"] is False
     assert network.calls == ["start"]
     assert handle.network is network
+
+
+def test_dataplane_can_keep_network_run_json_writer(tmp_path):
+    network = FakeNetwork()
+    seen = {}
+
+    def factory(plan, *, flows_path, control_socket, options, write_run_json):
+        seen["write_run_json"] = write_run_json
+        return network
+
+    request = make_request(tmp_path)
+
+    MininetDataPlane(factory, write_run_json=True).start(request)
+
+    assert seen["write_run_json"] is True
 
 
 def test_dataplane_check_returns_no_diagnostics(tmp_path):
@@ -138,7 +157,7 @@ def test_dataplane_start_uses_control_socket_option(tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket, options):
+    def factory(plan, *, flows_path, control_socket, options, write_run_json):
         seen["control_socket"] = control_socket
         return network
 
@@ -154,11 +173,12 @@ def test_default_factory_uses_the_plugin_builder(monkeypatch, tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket, options):
+    def factory(plan, *, flows_path, control_socket, options, write_run_json):
         seen["plan"] = plan
         seen["flows_path"] = flows_path
         seen["control_socket"] = control_socket
         seen["options"] = options
+        seen["write_run_json"] = write_run_json
         return network
 
     monkeypatch.setattr(
@@ -173,5 +193,6 @@ def test_default_factory_uses_the_plugin_builder(monkeypatch, tmp_path):
     assert seen["flows_path"] is None
     assert seen["control_socket"] is None
     assert seen["options"] == {"grpc_base": 60002}
+    assert seen["write_run_json"] is False
     assert handle.network is network
     assert network.calls == ["start"]

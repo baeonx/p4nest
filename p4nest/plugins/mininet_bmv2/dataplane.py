@@ -5,7 +5,7 @@ Responsibilities:
     - 让内核只看到契约类型，不接触 Mininet 对象。
 
 Boundaries:
-    - 不编译 P4、不安装表项、不写 ``run.json``（迁移期由网络自身写）。
+    - 不编译 P4、不安装表项；默认不写 ``run.json``，由内核统一记录。
     - 只在工厂内部导入 Mininet，模块导入保持轻量。
 
 Thread safety:
@@ -78,17 +78,26 @@ class MininetDataPlane:
 
     Args:
         network_factory: 可选的网络工厂，签名为
-            ``(plan, *, flows_path, control_socket, options)``；缺省使用
+            ``(plan, *, flows_path, control_socket, options, write_run_json)``；
+            缺省使用
             :func:`plugins.mininet_bmv2.builder.build_network`。
+        write_run_json: 是否让底层网络自己写 ``run.json``；默认 ``False``，
+            由内核统一记录。兼容旧路径时可显式开启。
 
     Invariants:
         - ``check`` 不启动任何进程。
         - ``start`` 失败时不返回句柄。
     """
 
-    def __init__(self, network_factory: NetworkFactory | None = None) -> None:
-        """保存网络工厂。"""
+    def __init__(
+        self,
+        network_factory: NetworkFactory | None = None,
+        *,
+        write_run_json: bool = False,
+    ) -> None:
+        """保存网络工厂与 ``run.json`` 写入开关。"""
         self._factory = network_factory
+        self._write_run_json = write_run_json
 
     def check(self, request: DataPlaneRequest) -> tuple[Diagnostic, ...]:
         """返回环境诊断；当前不预检。"""
@@ -116,6 +125,7 @@ class MininetDataPlane:
             flows_path=request.flows_path,
             control_socket=control_socket,
             options=request.options,
+            write_run_json=self._write_run_json,
         )
         network.start()
         return MininetHandle(network)
@@ -127,6 +137,7 @@ def _default_network_factory(
     flows_path: Path | None,
     control_socket: Path | None,
     options: Mapping[str, Any],
+    write_run_json: bool,
 ) -> Any:
     """延迟导入并调用插件内的 ``build_network``。"""
     from .builder import build_network
@@ -136,6 +147,7 @@ def _default_network_factory(
         flows_path=flows_path,
         control_socket=control_socket,
         options=options,
+        write_run_json=write_run_json,
     )
 
 
@@ -162,11 +174,17 @@ def _info_from_network(network: Any) -> DataPlaneInfo:
         )
 
     hosts: dict[str, HostRuntime] = {}
+    log_dir = getattr(network, "log_dir", None)
     for name, host in network.hosts.items():
         hosts[name] = HostRuntime(
             name=name,
             pid=getattr(host, "pid", None),
             interface=_host_interface(host),
+            log_file=(
+                Path(log_dir) / "hosts" / f"{name}.log"
+                if log_dir is not None
+                else None
+            ),
         )
     return DataPlaneInfo(switches=switches, hosts=hosts)
 

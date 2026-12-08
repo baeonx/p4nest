@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from p4nest.errors import ControlPlaneError, NetworkError
+from p4nest.model.run import RunStore
 from p4nest.session import Lab
 from p4nest.topology import HostSpec, SwitchSpec, Topology
 
@@ -208,6 +209,49 @@ def test_up_starts_network_connects_and_installs_pipeline(monkeypatch, tmp_path)
     assert lab.network is network
     assert lab.plan is plan
     assert lab.report.summary() == "fake report"
+
+
+def test_up_tells_network_not_to_write_run_json(monkeypatch, tmp_path):
+    lab, _, network, _ = prepare(monkeypatch, tmp_path)
+    seen = {}
+
+    def factory(plan, **kwargs):
+        seen.update(kwargs)
+        return network
+
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.builder.build_network", factory)
+
+    lab.up(start_control=False)
+
+    assert seen["write_run_json"] is False
+
+
+def test_up_writes_kernel_run_json_with_legacy_fields(monkeypatch, tmp_path):
+    lab, plan, _, _ = prepare(monkeypatch, tmp_path)
+
+    lab.up(start_control=False)
+
+    record = RunStore(plan.log_dir).load()
+    assert record.status == "started"
+    assert record.schema_version == 2
+    assert record.plugin == "mininet-bmv2"
+    assert record.contract_version == "1.1"
+    assert record.control_socket == str(tmp_path / "control.sock")
+    switch = record.switches["s1"]
+    assert switch["grpc_port"] == 50051
+    assert switch["thrift_port"] == 9090
+    assert switch["device_id"] == 0
+    assert switch["program"] == "main"
+    assert switch["group"] is None
+    assert switch["p4info_path"] == str(plan.program.p4info_path)
+    assert switch["json_path"] == str(plan.program.json_path)
+    assert switch["pid"] == 111
+    assert record.hosts["h1"]["pid"] == 222
+    assert record.hosts["h1"]["ip"] == "10.0.0.1/24"
+
+    lab.stop()
+
+    assert RunStore(plan.log_dir).load().status == "stopped"
 
 
 def test_up_stops_network_when_connect_fails(monkeypatch, tmp_path):
