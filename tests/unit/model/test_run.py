@@ -45,6 +45,45 @@ def test_record_defaults_match_the_run_json_schema():
     assert value.error is None
 
 
+def test_to_dict_exposes_the_documented_schema():
+    payload = record(
+        workdir="/tmp",
+        build_dir="/tmp/build",
+        log_dir="/tmp/logs",
+        pcap_dir="/tmp/pcaps",
+        flows_path="/tmp/flows.json",
+        control_socket="/tmp/control.sock",
+        switches={"s1": {"device_id": 0}},
+        hosts={"h1": {"pid": 1}},
+    ).to_dict()
+
+    assert set(payload) == {
+        "schema_version",
+        "plugin",
+        "contract_version",
+        "topology",
+        "topology_name",
+        "run_id",
+        "status",
+        "started_at",
+        "finished_at",
+        "workdir",
+        "build_dir",
+        "log_dir",
+        "pcap_dir",
+        "flows_path",
+        "control_socket",
+        "error",
+        "switches",
+        "hosts",
+    }
+    assert payload["schema_version"] == 2
+    assert payload["plugin"] == "mininet-bmv2"
+    assert payload["contract_version"] == "1.0"
+    assert payload["switches"] == {"s1": {"device_id": 0}}
+    assert payload["hosts"] == {"h1": {"pid": 1}}
+
+
 def test_record_rejects_unknown_status():
     with pytest.raises(RunRecordError, match="invalid run status"):
         record(status="running")
