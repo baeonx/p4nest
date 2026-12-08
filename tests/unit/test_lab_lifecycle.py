@@ -128,7 +128,7 @@ class FailingController(FakeController):
         raise ControlPlaneError("cannot connect")
 
 
-def make_lab(tmp_path) -> Lab:
+def make_lab(tmp_path, **options) -> Lab:
     topology = Topology(
         name="t",
         hosts={"h1": HostSpec(name="h1", ip="10.0.0.1/24")},
@@ -137,11 +137,11 @@ def make_lab(tmp_path) -> Lab:
         source=tmp_path / "topology.json",
         workdir=tmp_path,
     )
-    return Lab(topology)
+    return Lab(topology, **options)
 
 
-def prepare(monkeypatch, tmp_path):
-    lab = make_lab(tmp_path)
+def prepare(monkeypatch, tmp_path, **lab_options):
+    lab = make_lab(tmp_path, **lab_options)
     plan = FakePlan(tmp_path)
     events = []
     network = FakeNetwork(events)
@@ -224,6 +224,25 @@ def test_up_tells_network_not_to_write_run_json(monkeypatch, tmp_path):
     lab.up(start_control=False)
 
     assert seen["write_run_json"] is False
+
+
+def test_up_passes_explicit_plugin_options_to_the_plugin(monkeypatch, tmp_path):
+    lab, plan, _, _ = prepare(
+        monkeypatch, tmp_path, plugin_options={"grpc_base": 60001}
+    )
+    captured = {}
+
+    def prepare_options(config, plugin):
+        captured.update(config.plugin_options)
+        return config
+
+    monkeypatch.setattr("p4nest.kernel.prepare_plugin_options", prepare_options)
+
+    lab.up(start_control=False)
+
+    assert captured["grpc_base"] == 60001
+    assert captured["bmv2_exe"] == "simple_switch_grpc"
+    assert captured["log_dir"] == str(plan.log_dir)
 
 
 def test_up_writes_kernel_run_json_with_legacy_fields(monkeypatch, tmp_path):

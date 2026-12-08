@@ -64,3 +64,143 @@ def test_validate_reports_invalid_json(tmp_path, capsys):
 
     assert main(["validate", "--topo", str(path)]) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_build_parser_accepts_plugin_and_options():
+    args = _build_parser().parse_args(
+        [
+            "build",
+            "--topo",
+            "topology.json",
+            "--plugin",
+            "fake",
+            "--plugin-opt",
+            "grpc_base=60001",
+        ]
+    )
+
+    assert args.plugin == "fake"
+    assert args.plugin_opt == ["grpc_base=60001"]
+
+
+def test_run_parser_accepts_plugin_and_options():
+    args = _build_parser().parse_args(
+        [
+            "run",
+            "--topo",
+            "topology.json",
+            "--plugin",
+            "mininet-bmv2",
+            "--plugin-opt",
+            "bmv2_exe=/opt/simple_switch_grpc",
+        ]
+    )
+
+    assert args.plugin == "mininet-bmv2"
+    assert args.plugin_opt == ["bmv2_exe=/opt/simple_switch_grpc"]
+
+
+class _FakeReport:
+    def summary(self) -> str:
+        return "fake report"
+
+
+class _FakeLab:
+    def build(self, *, force: bool = False):
+        return _FakeReport()
+
+    def run(self, **kwargs):
+        return None
+
+
+def test_cli_maps_plugin_and_options_to_lab(monkeypatch):
+    captured = {}
+
+    def from_topology(path, **kwargs):
+        captured["path"] = path
+        captured.update(kwargs)
+        return _FakeLab()
+
+    monkeypatch.setattr("p4nest.cli.Lab.from_topology", from_topology)
+
+    assert (
+        main(
+            [
+                "build",
+                "--topo",
+                "topology.json",
+                "--plugin",
+                "mininet-bmv2",
+                "--plugin-opt",
+                "grpc_base=60001",
+                "--plugin-opt",
+                "bmv2_exe=/opt/simple_switch_grpc",
+            ]
+        )
+        == 0
+    )
+    assert captured["plugin"] == "mininet-bmv2"
+    assert captured["plugin_options"] == {
+        "grpc_base": 60001,
+        "bmv2_exe": "/opt/simple_switch_grpc",
+    }
+
+
+def test_cli_rejects_malformed_plugin_option(capsys):
+    assert main(["build", "--topo", "topology.json", "--plugin-opt", "grpc_base"]) == 1
+    assert "KEY=VALUE" in capsys.readouterr().err
+
+
+def test_cli_still_maps_legacy_compiler_arguments(monkeypatch):
+    captured = {}
+
+    def from_topology(path, **kwargs):
+        captured.update(kwargs)
+        return _FakeLab()
+
+    monkeypatch.setattr("p4nest.cli.Lab.from_topology", from_topology)
+
+    assert (
+        main(
+            [
+                "build",
+                "--topo",
+                "topology.json",
+                "--p4c",
+                "/opt/p4c",
+                "--p4c-arg=--target",
+            ]
+        )
+        == 0
+    )
+    assert captured["p4c"] == "/opt/p4c"
+    assert captured["p4c_args"] == ["--target"]
+
+
+def test_plugins_list_prints_builtin_names(capsys):
+    assert main(["plugins", "list"]) == 0
+    output = capsys.readouterr().out
+
+    assert "mininet-bmv2" in output
+    assert "fake" in output
+
+
+def test_plugins_list_supports_json(capsys):
+    assert main(["plugins", "list", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert {item["name"] for item in payload} == {"fake", "mininet-bmv2"}
+
+
+def test_plugins_show_prints_manifest(capsys):
+    assert main(["plugins", "show", "fake"]) == 0
+    output = capsys.readouterr().out
+
+    assert "name: fake" in output
+    assert "switch_types: fake" in output
+    assert "contract: 1.1" in output
+
+
+def test_plugins_show_rejects_unknown_plugin(capsys):
+    assert main(["plugins", "show", "missing"]) == 1
+    assert "unknown plugin 'missing'" in capsys.readouterr().err

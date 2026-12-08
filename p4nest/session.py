@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping, Sequence
@@ -25,13 +26,36 @@ logger = logging.getLogger("p4nest.session")
 PathLike = str | Path
 
 
+def _coerce_p4c_args(value: Sequence[str] | str | None) -> tuple[str, ...]:
+    """把新旧入口的 p4c 参数归一化为字符串元组。"""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    try:
+        items = tuple(value)
+    except TypeError as exc:
+        raise BuildError("p4c_args must be a sequence of strings") from exc
+    if not all(isinstance(item, str) for item in items):
+        raise BuildError("p4c_args must contain strings")
+    return items
+
+
 class Lab:
     """一次实验的门面：选择插件、构建、启动并暴露控制面。
 
     Args:
         topology: 已解析拓扑。
         plugin: 插件名、``EnvironmentPlugin`` 实例，或 None；
-            None 表示默认 ``mininet-bmv2``。其余参数保持旧版语义。
+            None 表示默认 ``mininet-bmv2``。
+        plugin_options: 交给插件校验的通用选项；旧后端参数仍可用。
+        p4c: 已弃用的编译器路径；新代码应使用
+            ``plugin_options={"p4c": ...}``。
+        p4c_args: 已弃用的附加编译参数。
+        bmv2_exe: 已弃用的 BMv2 可执行文件。
+        grpc_base: 已弃用的 gRPC 端口基准。
+        thrift_base: 已弃用的 Thrift 端口基准。
+        device_id_base: 已弃用的 device ID 基准。
 
     Responsibilities:
         - 把拓扑与选项交给计划构建器。
@@ -51,6 +75,7 @@ class Lab:
         topology: Topology,
         *,
         plugin: str | EnvironmentPlugin | None = None,
+        plugin_options: Mapping[str, object] | None = None,
         workdir: PathLike | None = None,
         program: PathLike | None = None,
         p4info: PathLike | None = None,
@@ -59,7 +84,7 @@ class Lab:
         build: str = "auto",
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
-        p4c: str = "p4c-bm2-ss",
+        p4c: str | None = None,
         p4c_args: Sequence[str] = (),
         bmv2_exe: str | None = None,
         grpc_base: int | None = None,
@@ -73,6 +98,24 @@ class Lab:
             raise BuildError(
                 f"invalid build mode {build!r}; expected auto, always, or never"
             )
+        extra_options = dict(plugin_options or {})
+        legacy_p4c = p4c
+        legacy_p4c_args = p4c_args
+        # 只有按名称选择 mininet-bmv2 时，新入口的 p4c 才能配置插件实例。
+        if plugin is None or plugin == "mininet-bmv2":
+            p4c = extra_options.pop("p4c", p4c)
+            p4c_args = extra_options.pop("p4c_args", p4c_args)
+        self._warn_legacy_options(
+            p4c=legacy_p4c,
+            p4c_args=legacy_p4c_args,
+            bmv2_exe=bmv2_exe,
+            grpc_base=grpc_base,
+            thrift_base=thrift_base,
+            device_id_base=device_id_base,
+        )
+        effective_p4c = "p4c-bm2-ss" if p4c is None else p4c
+        if not isinstance(effective_p4c, str) or not effective_p4c.strip():
+            raise BuildError("p4c must be a non-empty string")
         self.topology = topology
         self.workdir = (
             Path(workdir).expanduser().resolve()
@@ -86,12 +129,15 @@ class Lab:
         self.build_mode = build
         self.build_dir = build_dir
         self.allow_external_outputs = allow_external_outputs
-        self.p4c = p4c
-        self.p4c_args = tuple(p4c_args)
+        self.p4c = effective_p4c
+        self.p4c_args = _coerce_p4c_args(p4c_args)
         self.log_dir = log_dir
         self.pcap_dir = pcap_dir
         self.quiet = quiet
-        self._plugin = self._resolve_plugin(plugin, p4c=p4c, p4c_args=p4c_args)
+        self._extra_plugin_options = dict(extra_options)
+        self._plugin = self._resolve_plugin(
+            plugin, p4c=self.p4c, p4c_args=self.p4c_args
+        )
         self._plugin_options = self._resolve_backend_options(
             bmv2_exe=bmv2_exe,
             grpc_base=grpc_base,
@@ -148,6 +194,30 @@ class Lab:
             if value is not None
         }
         return normalize_options(raw)
+
+    @staticmethod
+    def _warn_legacy_options(
+        *,
+        p4c: str | None,
+        p4c_args: Sequence[str],
+        bmv2_exe: str | None,
+        grpc_base: int | None,
+        thrift_base: int | None,
+        device_id_base: int | None,
+    ) -> None:
+        """在显式使用旧后端参数时发出弃用警告。"""
+        if not (
+            p4c is not None
+            or p4c_args
+            or bmv2_exe is not None
+            or grpc_base is not None
+            or thrift_base is not None
+            or device_id_base is not None
+        ):
+            return
+        from .kernel.config import LEGACY_OPTION_WARNING
+
+        warnings.warn(LEGACY_OPTION_WARNING, DeprecationWarning, stacklevel=3)
 
     @staticmethod
     def _resolve_plugin(
@@ -210,6 +280,7 @@ class Lab:
         workdir: PathLike | None = None,
         name: str | None = None,
         plugin: str | EnvironmentPlugin | None = None,
+        plugin_options: Mapping[str, object] | None = None,
         program: PathLike | None = None,
         p4info: PathLike | None = None,
         p4_source: PathLike | None = None,
@@ -217,7 +288,7 @@ class Lab:
         build: str = "auto",
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
-        p4c: str = "p4c-bm2-ss",
+        p4c: str | None = None,
         p4c_args: Sequence[str] = (),
         bmv2_exe: str | None = None,
         grpc_base: int | None = None,
@@ -234,6 +305,7 @@ class Lab:
             workdir: 工作目录；缺省由拓扑解析。
             name: 覆盖拓扑名。
             plugin: 插件名、插件实例或 None。
+            plugin_options: 交给插件校验的通用选项。
             其余参数保持旧版语义。
 
         Returns:
@@ -248,6 +320,7 @@ class Lab:
             topology,
             workdir=workdir,
             plugin=plugin,
+            plugin_options=plugin_options,
             program=program,
             p4info=p4info,
             p4_source=p4_source,
@@ -454,11 +527,13 @@ class Lab:
         self._flows_path = None
         if self.flows is not None and not isinstance(self.flows, FlowConfig):
             self._flows_path = self._resolve_flow_path(self.flows)
+        options = dict(self._backend_options())
+        options.update(self._extra_plugin_options)
         self._network = build_network(
             self.plan,
             flows_path=self._flows_path,
             control_socket=self._control_socket,
-            options=self._backend_options(),
+            options=options,
         )
         self._network.start()
         self._started = True
@@ -682,12 +757,13 @@ class Lab:
             self._flows_path = self._resolve_flow_path(flows)
 
         plugin = self._plugin
-        plugin_options: dict[str, object] = {
-            "log_dir": str(plan.log_dir),
-            "control_socket": str(self._control_socket),
-        }
+        plugin_options: dict[str, object] = {}
         if self.plugin_name == "mininet-bmv2":
             plugin_options.update(self._backend_options())
+        # 新入口优先于旧后端默认值；核心注入的目录与 socket 最后覆盖。
+        plugin_options.update(self._extra_plugin_options)
+        plugin_options["log_dir"] = str(plan.log_dir)
+        plugin_options["control_socket"] = str(self._control_socket)
         config = LabConfig(
             plugin=self.plugin_name,
             workdir=self.workdir,

@@ -23,6 +23,16 @@ def _build_parser() -> argparse.ArgumentParser:
     build.add_argument("--topo", required=True, help="path to topology JSON")
     build.add_argument("--workdir", default=None, help="working directory")
     build.add_argument("--name", default=None, help="topology name override")
+    build.add_argument(
+        "--plugin", default=None, help="environment plugin name"
+    )
+    build.add_argument(
+        "--plugin-opt",
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="plugin option; value parsed as JSON when possible",
+    )
     build.add_argument("--p4-source", default=None, help="default P4 source")
     build.add_argument(
         "--build",
@@ -32,9 +42,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--build-dir", default=None, help="build directory")
     build.add_argument("--force", action="store_true", help="force recompilation")
-    build.add_argument("--p4c", default="p4c-bm2-ss", help="P4 compiler executable")
     build.add_argument(
-        "--p4c-arg", action="append", default=[], help="extra p4c argument"
+        "--p4c",
+        default=None,
+        help="deprecated: use --plugin-opt p4c=...",
+    )
+    build.add_argument(
+        "--p4c-arg",
+        action="append",
+        default=None,
+        help="deprecated: use --plugin-opt p4c_args=[...]",
     )
     build.add_argument(
         "--allow-external-outputs",
@@ -46,6 +63,16 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--topo", required=True, help="path to topology JSON")
     run.add_argument("--workdir", default=None, help="working directory")
     run.add_argument("--name", default=None, help="topology name override")
+    run.add_argument(
+        "--plugin", default=None, help="environment plugin name"
+    )
+    run.add_argument(
+        "--plugin-opt",
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="plugin option; value parsed as JSON when possible",
+    )
     run.add_argument("--program", default=None, help="default BMv2 JSON")
     run.add_argument("--p4info", default=None, help="default P4Info")
     run.add_argument("--p4-source", default=None, help="default P4 source")
@@ -58,20 +85,44 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--build-dir", default=None, help="build directory")
     run.add_argument("--force", action="store_true", help="force recompilation")
-    run.add_argument("--p4c", default="p4c-bm2-ss", help="P4 compiler executable")
     run.add_argument(
-        "--p4c-arg", action="append", default=[], help="extra p4c argument"
+        "--p4c",
+        default=None,
+        help="deprecated: use --plugin-opt p4c=...",
+    )
+    run.add_argument(
+        "--p4c-arg",
+        action="append",
+        default=None,
+        help="deprecated: use --plugin-opt p4c_args=[...]",
     )
     run.add_argument(
         "--allow-external-outputs",
         action="store_true",
         help="allow build outputs outside workdir/build_dir",
     )
-    run.add_argument("--bmv2-exe", default="simple_switch_grpc", help="BMv2 executable")
-    run.add_argument("--grpc-base", type=int, default=50051, help="gRPC port base")
-    run.add_argument("--thrift-base", type=int, default=9090, help="Thrift port base")
     run.add_argument(
-        "--device-id-base", type=int, default=0, help="device_id base"
+        "--bmv2-exe",
+        default=None,
+        help="deprecated: use --plugin-opt bmv2_exe=...",
+    )
+    run.add_argument(
+        "--grpc-base",
+        type=int,
+        default=None,
+        help="deprecated: use --plugin-opt grpc_base=...",
+    )
+    run.add_argument(
+        "--thrift-base",
+        type=int,
+        default=None,
+        help="deprecated: use --plugin-opt thrift_base=...",
+    )
+    run.add_argument(
+        "--device-id-base",
+        type=int,
+        default=None,
+        help="deprecated: use --plugin-opt device_id_base=...",
     )
     run.add_argument("--log-dir", default=None, help="log directory")
     run.add_argument("--pcap-dir", default=None, help="pcap directory")
@@ -160,6 +211,14 @@ def _build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--topo", required=True, help="path to topology JSON")
     validate.add_argument("--workdir", default=None, help="working directory")
     validate.add_argument("--name", default=None, help="topology name override")
+
+    plugins = subparsers.add_parser("plugins", help="inspect environment plugins")
+    plugins_sub = plugins.add_subparsers(dest="plugins_command")
+    plugins_list = plugins_sub.add_parser("list", help="list plugins")
+    plugins_list.add_argument("--json", action="store_true", help="JSON output")
+    plugins_show = plugins_sub.add_parser("show", help="show one plugin")
+    plugins_show.add_argument("name", help="plugin name")
+    plugins_show.add_argument("--json", action="store_true", help="JSON output")
 
     subparsers.add_parser("doctor", help="check runtime dependencies")
     return parser
@@ -383,6 +442,90 @@ def _switch_main(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_plugin_options(items: list[str] | None) -> dict[str, object]:
+    """解析 ``--plugin-opt KEY=VALUE`` 列表。
+
+    Args:
+        items: 原始 ``KEY=VALUE`` 文本；``None`` 表示没有提供。
+
+    Returns:
+        键到值的字典；值优先按 JSON 解析，失败时保留字符串。
+
+    Raises:
+        P4NestError: 缺少 ``=`` 或键为空。
+    """
+    options: dict[str, object] = {}
+    for item in items or ():
+        key, separator, raw = item.partition("=")
+        if not separator or not key.strip():
+            raise P4NestError(
+                f"invalid --plugin-opt {item!r}; expected KEY=VALUE"
+            )
+        try:
+            value: object = json.loads(raw)
+        except json.JSONDecodeError:
+            value = raw
+        options[key.strip()] = value
+    return options
+
+
+def _plugins_main(args: argparse.Namespace) -> int:
+    """处理 ``plugins list/show`` 子命令。"""
+    from .kernel import PluginRegistry
+
+    registry = PluginRegistry()
+    command = args.plugins_command
+    if command == "list":
+        descriptors = [registry.describe(name) for name in registry.names()]
+        payload = [
+            {
+                "name": descriptor.name,
+                "source": descriptor.source,
+                "target": descriptor.target,
+            }
+            for descriptor in descriptors
+        ]
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            for descriptor in descriptors:
+                print(f"{descriptor.name} ({descriptor.source})")
+        return 0
+
+    if command == "show":
+        descriptor = registry.describe(args.name)
+        manifest = registry.resolve(args.name).manifest
+        payload = {
+            "name": manifest.name,
+            "version": manifest.version,
+            "contract_version": manifest.contract_version,
+            "source": descriptor.source,
+            "target": descriptor.target,
+            "switch_types": list(manifest.switch_types),
+            "capabilities": sorted(manifest.capabilities),
+            "required_commands": list(manifest.required_commands),
+            "description": manifest.description,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return 0
+        print(f"name: {payload['name']}")
+        print(f"version: {payload['version']}")
+        print(f"contract: {payload['contract_version']}")
+        print(f"source: {payload['source']}")
+        print(f"target: {payload['target']}")
+        print(f"switch_types: {', '.join(payload['switch_types'])}")
+        print(f"capabilities: {', '.join(payload['capabilities'])}")
+        print(
+            "required_commands: "
+            + (", ".join(payload["required_commands"]) or "-")
+        )
+        print(f"description: {payload['description']}")
+        return 0
+
+    raise P4NestError("plugins command is required (list or show)")
+
+
 def _doctor() -> int:
     checks: list[tuple[str, bool, str]] = []
     checks.append(
@@ -412,13 +555,24 @@ def _doctor() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.command not in ("build", "run", "migrate-runtime", "validate", "doctor", "switch"):
+    if args.command not in (
+        "build",
+        "run",
+        "migrate-runtime",
+        "validate",
+        "doctor",
+        "switch",
+        "plugins",
+    ):
         parser.print_help()
         return 2
 
     try:
         if args.command == "doctor":
             return _doctor()
+
+        if args.command == "plugins":
+            return _plugins_main(args)
 
         if args.command == "switch":
             return _switch_main(args)
@@ -446,10 +600,15 @@ def main(argv: list[str] | None = None) -> int:
             print(report.summary())
             return 0
 
+        plugin_options = _parse_plugin_options(
+            getattr(args, "plugin_opt", None)
+        )
         lab = Lab.from_topology(
             args.topo,
             workdir=args.workdir,
             name=args.name,
+            plugin=getattr(args, "plugin", None),
+            plugin_options=plugin_options,
             program=getattr(args, "program", None),
             p4info=getattr(args, "p4info", None),
             p4_source=args.p4_source,
@@ -458,11 +617,11 @@ def main(argv: list[str] | None = None) -> int:
             build_dir=args.build_dir,
             allow_external_outputs=args.allow_external_outputs,
             p4c=args.p4c,
-            p4c_args=args.p4c_arg,
-            bmv2_exe=getattr(args, "bmv2_exe", "simple_switch_grpc"),
-            grpc_base=getattr(args, "grpc_base", 50051),
-            thrift_base=getattr(args, "thrift_base", 9090),
-            device_id_base=getattr(args, "device_id_base", 0),
+            p4c_args=args.p4c_arg or (),
+            bmv2_exe=getattr(args, "bmv2_exe", None),
+            grpc_base=getattr(args, "grpc_base", None),
+            thrift_base=getattr(args, "thrift_base", None),
+            device_id_base=getattr(args, "device_id_base", None),
             log_dir=getattr(args, "log_dir", None),
             pcap_dir=getattr(args, "pcap_dir", None),
             quiet=getattr(args, "quiet", False),

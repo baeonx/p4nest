@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import pytest
 
@@ -50,6 +51,31 @@ def test_explicit_mininet_plugin_keeps_compiler_options(tmp_path):
 
     assert lab.plugin_name == "mininet-bmv2"
     assert lab.plugin.compiler().executable == "/opt/p4c"
+
+
+def test_plugin_options_can_configure_the_mininet_compiler(tmp_path):
+    lab = Lab(
+        write_topology(tmp_path),
+        plugin="mininet-bmv2",
+        plugin_options={"p4c": "/opt/p4c", "p4c_args": ["-O2"]},
+    )
+
+    assert lab.p4c == "/opt/p4c"
+    assert lab.p4c_args == ("-O2",)
+    assert lab.plugin.compiler().executable == "/opt/p4c"
+
+
+def test_legacy_backend_arguments_emit_a_deprecation_warning(tmp_path):
+    with pytest.warns(DeprecationWarning, match="deprecated"):
+        Lab(write_topology(tmp_path), grpc_base=60001)
+
+
+def test_plugin_options_do_not_emit_a_deprecation_warning(tmp_path):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        Lab(write_topology(tmp_path), plugin_options={"grpc_base": 60001})
+
+    assert caught == []
 
 
 def test_plugin_instance_bypasses_the_registry(tmp_path):
