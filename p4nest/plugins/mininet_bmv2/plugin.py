@@ -17,10 +17,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ...build import P4Compiler
 from ...contracts.diagnostics import Diagnostic
 from ...contracts.plugin import PluginManifest
 from ...model.topology import Topology
+from .compiler import P4Compiler
 from .controlplane import Bmv2ControlPlane
 from .dataplane import MininetDataPlane
 
