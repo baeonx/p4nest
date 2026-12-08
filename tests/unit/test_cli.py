@@ -121,7 +121,7 @@ def test_cli_maps_plugin_and_options_to_lab(monkeypatch):
         captured.update(kwargs)
         return _FakeLab()
 
-    monkeypatch.setattr("p4nest.cli.Lab.from_topology", from_topology)
+    monkeypatch.setattr("p4nest.cli.commands.lab.Lab.from_topology", from_topology)
 
     assert (
         main(
@@ -158,7 +158,7 @@ def test_cli_still_maps_legacy_compiler_arguments(monkeypatch):
         captured.update(kwargs)
         return _FakeLab()
 
-    monkeypatch.setattr("p4nest.cli.Lab.from_topology", from_topology)
+    monkeypatch.setattr("p4nest.cli.commands.lab.Lab.from_topology", from_topology)
 
     assert (
         main(
@@ -204,3 +204,51 @@ def test_plugins_show_prints_manifest(capsys):
 def test_plugins_show_rejects_unknown_plugin(capsys):
     assert main(["plugins", "show", "missing"]) == 1
     assert "unknown plugin 'missing'" in capsys.readouterr().err
+
+
+def write_run_json(tmp_path):
+    path = tmp_path / "run.json"
+    path.write_text(
+        json.dumps(
+            {
+                "status": "started",
+                "control_socket": "/tmp/control.sock",
+                "flows_path": "/tmp/flows.json",
+                "switches": {
+                    "s1": {
+                        "grpc_port": 50051,
+                        "device_id": 0,
+                        "p4info_path": "/tmp/s1.p4info.txtpb",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_switch_list_prints_run_json_fields(tmp_path, capsys):
+    run = write_run_json(tmp_path)
+
+    assert main(["switch", "list", "--run", str(run)]) == 0
+    output = capsys.readouterr().out
+
+    assert "status: started" in output
+    assert "control_socket: /tmp/control.sock" in output
+    assert "s1: grpc=50051 device_id=0 p4info=/tmp/s1.p4info.txtpb" in output
+
+
+def test_switch_list_supports_json(tmp_path, capsys):
+    run = write_run_json(tmp_path)
+
+    assert main(["switch", "list", "--run", str(run), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["status"] == "started"
+    assert payload["switches"]["s1"]["grpc_port"] == 50051
+
+
+def test_switch_without_subcommand_returns_one(capsys):
+    assert main(["switch"]) == 1
+    assert "switch command is required" in capsys.readouterr().err
