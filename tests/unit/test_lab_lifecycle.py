@@ -64,6 +64,7 @@ class FakeCli:
 
 class FakeSwitchRuntime:
     grpc_port = 50051
+    thrift_port = 9090
     device_id = 0
     process_pid = 111
     log_file = None
@@ -157,6 +158,24 @@ def prepare(monkeypatch, tmp_path):
     )
     monkeypatch.setattr("p4nest.plugins.mininet_bmv2.controller.Bmv2Controller", FakeController)
     return lab, plan, network, events
+
+
+def test_legacy_start_passes_backend_options_to_builder(monkeypatch, tmp_path):
+    lab, _, network, _ = prepare(monkeypatch, tmp_path)
+    seen = {}
+
+    def factory(plan, **kwargs):
+        seen.update(kwargs)
+        return network
+
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.builder.build_network", factory)
+    monkeypatch.setattr("p4nest.network.build_network", factory)
+
+    lab.start()
+
+    assert seen["options"]["bmv2_exe"] == lab.bmv2_exe
+    assert seen["options"]["grpc_base"] == lab.grpc_base
+    assert seen["options"]["thrift_base"] == lab.thrift_base
 
 
 def test_up_starts_network_connects_and_installs_pipeline(monkeypatch, tmp_path):

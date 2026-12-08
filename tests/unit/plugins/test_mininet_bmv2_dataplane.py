@@ -21,6 +21,7 @@ class FakeHost:
 
 class FakeSwitch:
     grpc_port = 50051
+    thrift_port = 9090
     device_id = 7
     process_pid = 456
     log_file = Path("/logs/s1/p4.log")
@@ -77,7 +78,11 @@ def test_handle_info_projects_switches_and_hosts():
     assert info.switches["s1"].control.address == "127.0.0.1:50051"
     assert info.switches["s1"].control.device_id == 7
     assert info.switches["s1"].pid == 456
-    assert info.switches["s1"].metadata == {"switch_type": "bmv2"}
+    assert info.switches["s1"].metadata == {
+        "switch_type": "bmv2",
+        "grpc_port": 50051,
+        "thrift_port": 9090,
+    }
     assert info.hosts["h1"].pid == 123
     assert info.hosts["h1"].interface == "h1-eth0"
 
@@ -105,20 +110,22 @@ def test_dataplane_start_builds_and_starts_network(tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket):
+    def factory(plan, *, flows_path, control_socket, options):
         seen["plan"] = plan
         seen["flows_path"] = flows_path
         seen["control_socket"] = control_socket
+        seen["options"] = options
         return network
 
     plan = object()
-    request = make_request(tmp_path, plan=plan)
+    request = make_request(tmp_path, plan=plan, options={"grpc_base": 60001})
 
     handle = MininetDataPlane(factory).start(request)
 
     assert seen["plan"] is plan
     assert seen["flows_path"] is None
     assert seen["control_socket"] is None
+    assert seen["options"] == {"grpc_base": 60001}
     assert network.calls == ["start"]
     assert handle.network is network
 
@@ -131,7 +138,7 @@ def test_dataplane_start_uses_control_socket_option(tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket):
+    def factory(plan, *, flows_path, control_socket, options):
         seen["control_socket"] = control_socket
         return network
 
@@ -147,22 +154,24 @@ def test_default_factory_uses_the_plugin_builder(monkeypatch, tmp_path):
     network = FakeNetwork()
     seen = {}
 
-    def factory(plan, *, flows_path, control_socket):
+    def factory(plan, *, flows_path, control_socket, options):
         seen["plan"] = plan
         seen["flows_path"] = flows_path
         seen["control_socket"] = control_socket
+        seen["options"] = options
         return network
 
     monkeypatch.setattr(
         "p4nest.plugins.mininet_bmv2.builder.build_network", factory
     )
     plan = object()
-    request = make_request(tmp_path, plan=plan)
+    request = make_request(tmp_path, plan=plan, options={"grpc_base": 60002})
 
     handle = MininetDataPlane().start(request)
 
     assert seen["plan"] is plan
     assert seen["flows_path"] is None
     assert seen["control_socket"] is None
+    assert seen["options"] == {"grpc_base": 60002}
     assert handle.network is network
     assert network.calls == ["start"]

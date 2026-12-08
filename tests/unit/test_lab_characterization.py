@@ -26,6 +26,15 @@ def make_lab(tmp_path, **options) -> Lab:
     return Lab(topology, **options)
 
 
+def test_lab_uses_plugin_backend_defaults(tmp_path):
+    lab = make_lab(tmp_path)
+
+    assert lab.bmv2_exe == "simple_switch_grpc"
+    assert lab.grpc_base == 50051
+    assert lab.thrift_base == 9090
+    assert lab.device_id_base == 0
+
+
 def test_lab_keeps_backend_options_from_constructor(tmp_path):
     lab = make_lab(
         tmp_path,

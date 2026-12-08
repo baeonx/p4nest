@@ -1,0 +1,114 @@
+"""``mininet-bmv2`` 插件选项的默认值与校验。
+
+Responsibilities:
+    - 定义 BMv2 可执行文件、端口基准与 device ID 基准的唯一默认值。
+    - 把用户给出的旧后端参数归一化成插件选项。
+    - 在插件边界拒绝非法类型与范围。
+
+Boundaries:
+    - 只处理插件选项，不启动进程、不分配实际端口。
+    - 不依赖 Mininet、gRPC 或 P4Runtime。
+
+Thread safety:
+    - 纯函数，无共享可变状态。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from ...contracts.errors import PluginOptionError
+
+DEFAULT_BMV2_EXE = "simple_switch_grpc"
+DEFAULT_GRPC_BASE = 50051
+DEFAULT_THRIFT_BASE = 9090
+DEFAULT_DEVICE_ID_BASE = 0
+
+_ALLOWED_OPTIONS = frozenset(
+    {
+        "log_dir",
+        "control_socket",
+        "bmv2_exe",
+        "grpc_base",
+        "thrift_base",
+        "device_id_base",
+    }
+)
+
+
+def _text(value: object, name: str, default: str) -> str:
+    """返回非空字符串选项。"""
+    if value is None:
+        return default
+    if not isinstance(value, str) or not value.strip():
+        raise PluginOptionError(
+            f"mininet-bmv2 option {name!r} must be a non-empty string"
+        )
+    return value
+
+
+def _port(value: object, name: str, default: int) -> int:
+    """返回 1..65535 的整数端口基准。"""
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PluginOptionError(
+            f"mininet-bmv2 option {name!r} must be an integer"
+        )
+    if not 1 <= value <= 65535:
+        raise PluginOptionError(
+            f"mininet-bmv2 option {name!r} must be within 1..65535"
+        )
+    return value
+
+
+def _device_id_base(value: object) -> int:
+    """返回非负的 device ID 基准。"""
+    if value is None:
+        return DEFAULT_DEVICE_ID_BASE
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise PluginOptionError(
+            "mininet-bmv2 option 'device_id_base' must be an integer >= 0"
+        )
+    return value
+
+
+def normalize_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """校验并补全 ``mininet-bmv2`` 插件选项。
+
+    Args:
+        options: 原始插件选项；缺失的后端键使用默认值。
+
+    Returns:
+        含默认值的新字典；路径类键原样保留。
+
+    Raises:
+        PluginOptionError: 出现未知键，或类型/范围非法。
+    """
+    unknown = sorted(set(options) - _ALLOWED_OPTIONS)
+    if unknown:
+        raise PluginOptionError(
+            "unknown mininet-bmv2 plugin options: " + ", ".join(unknown)
+        )
+    result = dict(options)
+    result["bmv2_exe"] = _text(
+        options.get("bmv2_exe"), "bmv2_exe", DEFAULT_BMV2_EXE
+    )
+    result["grpc_base"] = _port(
+        options.get("grpc_base"), "grpc_base", DEFAULT_GRPC_BASE
+    )
+    result["thrift_base"] = _port(
+        options.get("thrift_base"), "thrift_base", DEFAULT_THRIFT_BASE
+    )
+    result["device_id_base"] = _device_id_base(options.get("device_id_base"))
+    return result
+
+
+__all__ = [
+    "DEFAULT_BMV2_EXE",
+    "DEFAULT_DEVICE_ID_BASE",
+    "DEFAULT_GRPC_BASE",
+    "DEFAULT_THRIFT_BASE",
+    "normalize_options",
+]

@@ -5,6 +5,12 @@ from __future__ import annotations
 from p4nest.build import P4Compiler
 from p4nest.plugins.mininet_bmv2.controlplane import Bmv2ControlPlane
 from p4nest.plugins.mininet_bmv2.dataplane import MininetDataPlane
+from p4nest.plugins.mininet_bmv2.options import (
+    DEFAULT_BMV2_EXE,
+    DEFAULT_DEVICE_ID_BASE,
+    DEFAULT_GRPC_BASE,
+    DEFAULT_THRIFT_BASE,
+)
 from p4nest.plugins.mininet_bmv2.plugin import MANIFEST, MininetBmv2Plugin
 from p4nest.plugins.mininet_bmv2.probe import MininetProbe
 
@@ -32,7 +38,11 @@ def test_validate_options_returns_a_copy():
     result = plugin.validate_options(options)
     options["log_dir"] = "/tmp/other"
 
-    assert result == {"log_dir": "/tmp/run"}
+    assert result["log_dir"] == "/tmp/run"
+    assert result["bmv2_exe"] == DEFAULT_BMV2_EXE
+    assert result["grpc_base"] == DEFAULT_GRPC_BASE
+    assert result["thrift_base"] == DEFAULT_THRIFT_BASE
+    assert result["device_id_base"] == DEFAULT_DEVICE_ID_BASE
 
 
 def test_preflight_returns_no_diagnostics():

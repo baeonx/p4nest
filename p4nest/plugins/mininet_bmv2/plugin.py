@@ -23,6 +23,7 @@ from ...model.topology import Topology
 from .compiler import P4Compiler
 from .controlplane import Bmv2ControlPlane
 from .dataplane import MininetDataPlane
+from .options import normalize_options
 from .probe import MininetProbe
 
 MANIFEST = PluginManifest(
@@ -78,8 +79,12 @@ class MininetBmv2Plugin:
         self._timeout = timeout
 
     def validate_options(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        """复制插件选项；迁移期不解释任何键。"""
-        return dict(options)
+        """校验插件选项并补全 BMv2 默认值。
+
+        Raises:
+            PluginOptionError: 出现未知键，或类型/范围非法。
+        """
+        return normalize_options(options)
 
     def preflight(
         self, topology: Topology, options: Mapping[str, Any]

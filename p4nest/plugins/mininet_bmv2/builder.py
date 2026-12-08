@@ -38,6 +38,11 @@ from ...errors import NetworkError, PrerequisiteError
 from ...plan import TopologyPlan
 from .bmv2_switch import Bmv2Switch
 from .host import P4Host
+from .options import (
+    DEFAULT_BMV2_EXE,
+    DEFAULT_GRPC_BASE,
+    DEFAULT_THRIFT_BASE,
+)
 
 logger = logging.getLogger("p4nest.network")
 
@@ -64,24 +69,106 @@ def _port_available(port: int) -> bool:
         sock.close()
 
 
+def _option_port(options: Mapping[str, object], key: str, default: int) -> int:
+    """读取并校验端口基准。"""
+    value = options.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise NetworkError(f"option {key!r} must be an integer")
+    if not 1 <= value <= 65535:
+        raise NetworkError(f"option {key!r} must be within 1..65535")
+    return value
+
+
+def _option_executable(options: Mapping[str, object]) -> str:
+    """读取并校验 BMv2 可执行文件。"""
+    value = options.get("bmv2_exe", DEFAULT_BMV2_EXE)
+    if not isinstance(value, str) or not value.strip():
+        raise NetworkError("option 'bmv2_exe' must be a non-empty string")
+    return value
+
+
+def _check_explicit_ports(plan: TopologyPlan) -> set[int]:
+    """收集显式端口并拒绝重复。"""
+    explicit: list[tuple[str, int]] = []
+    for name, switch in plan.topology.switches.items():
+        if switch.grpc_port is not None:
+            explicit.append((f"{name}:grpc_port", switch.grpc_port))
+        if switch.thrift_port is not None:
+            explicit.append((f"{name}:thrift_port", switch.thrift_port))
+    used: set[int] = set()
+    duplicated: set[int] = set()
+    for _, port in explicit:
+        if port in used:
+            duplicated.add(port)
+        used.add(port)
+    if duplicated:
+        raise NetworkError(
+            "duplicate explicit port(s): " + ", ".join(map(str, sorted(duplicated)))
+        )
+    return used
+
+
+def _take_port(explicit: int | None, used: set[int], base: int) -> int:
+    """返回显式端口，或分配下一个空闲端口。"""
+    if explicit is not None:
+        return explicit
+    value = base
+    while value in used:
+        value += 1
+    if value > 65535:
+        raise NetworkError("no free port available")
+    used.add(value)
+    return value
+
+
+def _resolve_switch_ports(
+    plan: TopologyPlan, options: Mapping[str, object]
+) -> dict[str, tuple[int, int]]:
+    """按显式端口与基准为每台交换机分配 gRPC/Thrift 端口。"""
+    used = _check_explicit_ports(plan)
+    grpc_base = _option_port(options, "grpc_base", DEFAULT_GRPC_BASE)
+    thrift_base = _option_port(options, "thrift_base", DEFAULT_THRIFT_BASE)
+    result: dict[str, tuple[int, int]] = {}
+    for name, switch in plan.topology.switches.items():
+        grpc_port = _take_port(switch.grpc_port, used, grpc_base)
+        thrift_port = _take_port(switch.thrift_port, used, thrift_base)
+        result[name] = (grpc_port, thrift_port)
+    return result
+
+
 class _PlanTopo(Topo):
     """把 ``TopologyPlan`` 翻译成 Mininet 拓扑。"""
-    def __init__(self, plan: TopologyPlan) -> None:
+    def __init__(
+        self, plan: TopologyPlan, options: Mapping[str, object] | None = None
+    ) -> None:
         """按计划添加交换机、主机与链路。
 
         Raises:
-            NetworkError: 链路端点组合不受支持。
+            NetworkError: 链路端点组合或端口配置不受支持。
         """
         Topo.__init__(self)
+        if options is None:
+            # 兼容直接调用 build_network(plan) 的旧脚本：B1 期间回退到计划值。
+            default_executable = None
+            ports = {
+                name: (switch.grpc_port, switch.thrift_port)
+                for name, switch in plan.switches.items()
+            }
+        else:
+            default_executable = _option_executable(options)
+            ports = _resolve_switch_ports(plan, options)
         for name, switch in plan.switches.items():
             console_log = plan.log_dir / name / "console.log"
+            spec = plan.topology.switches[name]
+            grpc_port, thrift_port = ports[name]
+            executable = spec.bmv2_exe or default_executable or switch.bmv2_exe
             self.addSwitch(
                 name,
                 cls=Bmv2Switch,
-                sw_path=switch.bmv2_exe,
+                sw_path=executable,
                 json_path=switch.program,
-                grpc_port=switch.grpc_port,
-                thrift_port=switch.thrift_port,
+                grpc_port=grpc_port,
+                thrift_port=thrift_port,
                 device_id=switch.device_id,
                 log_file=switch.log_file,
                 console_log=console_log,
@@ -354,10 +441,10 @@ class MininetNetwork:
         if shutil.which("tc") is None:
             raise PrerequisiteError("tc is required by TCLink")
 
-        for name, switch in self.plan.switches.items():
+        for name, runtime in self.switches.items():
             if not _safe_name(name):
                 raise PrerequisiteError(f"unsafe switch name: {name!r}")
-            executable = switch.bmv2_exe
+            executable = runtime.sw_path
             resolved = (
                 executable
                 if os.path.isabs(executable)
@@ -373,13 +460,13 @@ class MininetNetwork:
                     f"{name}: only simple_switch_grpc is supported in v1 "
                     f"(got {resolved})"
                 )
-            if switch.program is not None and not switch.program.is_file():
+            if runtime.json_path is not None and not runtime.json_path.is_file():
                 raise PrerequisiteError(
-                    f"{name}: JSON program does not exist: {switch.program}"
+                    f"{name}: JSON program does not exist: {runtime.json_path}"
                 )
             for label, port in (
-                ("gRPC", switch.grpc_port),
-                ("thrift", switch.thrift_port),
+                ("gRPC", runtime.grpc_port),
+                ("thrift", runtime.thrift_port),
             ):
                 if not _port_available(port):
                     raise PrerequisiteError(
@@ -518,6 +605,26 @@ class MininetNetwork:
         """原子写入 ``run.json``。"""
         if not self.log_dir.exists():
             return
+        switches: dict[str, dict[str, object]] = {}
+        for name, switch in self.plan.switches.items():
+            runtime = self.switches[name]
+            program = switch.program_plan
+            switches[name] = {
+                "grpc_port": runtime.grpc_port,
+                "thrift_port": runtime.thrift_port,
+                "device_id": runtime.device_id,
+                "program": program.name if program is not None else None,
+                "group": switch.group,
+                "pid": runtime.process_pid,
+                "p4info_path": (
+                    str(program.p4info_path) if program is not None else None
+                ),
+                "json_path": (
+                    str(program.json_path) if program is not None else None
+                ),
+                "log_file": str(switch.log_file),
+                "console_log": str(self.log_dir / name / "console.log"),
+            }
         data = {
             "topology": str(self.plan.topology.source),
             "topology_name": self.plan.topology.name,
@@ -536,35 +643,7 @@ class MininetNetwork:
             "flows_path": str(self.flows_path) if self.flows_path is not None else None,
             "control_socket": self.control_socket,
             "error": error,
-            "switches": {
-                name: {
-                    "grpc_port": switch.grpc_port,
-                    "thrift_port": switch.thrift_port,
-                    "device_id": switch.device_id,
-                    "program": (
-                        switch.program_plan.name
-                        if switch.program_plan is not None
-                        else None
-                    ),
-                    "group": switch.group,
-                    "pid": self.switches[name].process_pid,
-                    "p4info_path": (
-                        str(switch.program_plan.p4info_path)
-                        if switch.program_plan is not None
-                        else None
-                    ),
-                    "json_path": (
-                        str(switch.program_plan.json_path)
-                        if switch.program_plan is not None
-                        else None
-                    ),
-                    "log_file": str(switch.log_file),
-                    "console_log": str(
-                        self.log_dir / name / "console.log"
-                    ),
-                }
-                for name, switch in self.plan.switches.items()
-            },
+            "switches": switches,
             "hosts": {
                 name: {
                     "ip": host.ip,
@@ -599,16 +678,23 @@ def build_network(
     *,
     flows_path: str | Path | None = None,
     control_socket: str | Path | None = None,
+    options: Mapping[str, object] | None = None,
 ) -> MininetNetwork:
     """按计划构建并返回 ``MininetNetwork``。
 
+    Args:
+        plan: 后端中立的拓扑计划。
+        flows_path: 可选初始 ``flows.json``。
+        control_socket: 可选运行时控制 socket。
+        options: 已由插件校验的选项；缺省使用 BMv2 默认值。
+
     Raises:
-        NetworkError: 节点名不安全或链路配置非法。
+        NetworkError: 节点名不安全、端口重复或链路配置非法。
     """
     for name in list(plan.switches) + list(plan.topology.hosts):
         if not _safe_name(name):
             raise NetworkError(f"unsafe node name: {name!r}")
-    topo = _PlanTopo(plan)
+    topo = _PlanTopo(plan, options)
     net = Mininet(
         topo=topo,
         link=TCLink,

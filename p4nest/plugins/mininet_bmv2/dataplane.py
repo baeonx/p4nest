@@ -14,7 +14,7 @@ Thread safety:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +78,7 @@ class MininetDataPlane:
 
     Args:
         network_factory: 可选的网络工厂，签名为
-            ``(plan, *, flows_path, control_socket)``；缺省使用
+            ``(plan, *, flows_path, control_socket, options)``；缺省使用
             :func:`plugins.mininet_bmv2.builder.build_network`。
 
     Invariants:
@@ -115,6 +115,7 @@ class MininetDataPlane:
             request.plan,
             flows_path=request.flows_path,
             control_socket=control_socket,
+            options=request.options,
         )
         network.start()
         return MininetHandle(network)
@@ -125,6 +126,7 @@ def _default_network_factory(
     *,
     flows_path: Path | None,
     control_socket: Path | None,
+    options: Mapping[str, Any],
 ) -> Any:
     """延迟导入并调用插件内的 ``build_network``。"""
     from .builder import build_network
@@ -133,6 +135,7 @@ def _default_network_factory(
         plan,
         flows_path=flows_path,
         control_socket=control_socket,
+        options=options,
     )
 
 
@@ -151,7 +154,11 @@ def _info_from_network(network: Any) -> DataPlaneInfo:
             pid=switch.process_pid,
             log_file=switch.log_file,
             console_log=switch.console_log,
-            metadata={"switch_type": "bmv2"},
+            metadata={
+                "switch_type": "bmv2",
+                "grpc_port": switch.grpc_port,
+                "thrift_port": switch.thrift_port,
+            },
         )
 
     hosts: dict[str, HostRuntime] = {}

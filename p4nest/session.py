@@ -61,10 +61,10 @@ class Lab:
         allow_external_outputs: bool = False,
         p4c: str = "p4c-bm2-ss",
         p4c_args: Sequence[str] = (),
-        bmv2_exe: str = "simple_switch_grpc",
-        grpc_base: int = 50051,
-        thrift_base: int = 9090,
-        device_id_base: int = 0,
+        bmv2_exe: str | None = None,
+        grpc_base: int | None = None,
+        thrift_base: int | None = None,
+        device_id_base: int | None = None,
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
         quiet: bool = False,
@@ -88,14 +88,20 @@ class Lab:
         self.allow_external_outputs = allow_external_outputs
         self.p4c = p4c
         self.p4c_args = tuple(p4c_args)
-        self.bmv2_exe = bmv2_exe
-        self.grpc_base = grpc_base
-        self.thrift_base = thrift_base
-        self.device_id_base = device_id_base
         self.log_dir = log_dir
         self.pcap_dir = pcap_dir
         self.quiet = quiet
         self._plugin = self._resolve_plugin(plugin, p4c=p4c, p4c_args=p4c_args)
+        self._plugin_options = self._resolve_backend_options(
+            bmv2_exe=bmv2_exe,
+            grpc_base=grpc_base,
+            thrift_base=thrift_base,
+            device_id_base=device_id_base,
+        )
+        self.bmv2_exe = self._plugin_options["bmv2_exe"]
+        self.grpc_base = self._plugin_options["grpc_base"]
+        self.thrift_base = self._plugin_options["thrift_base"]
+        self.device_id_base = self._plugin_options["device_id_base"]
 
         self._resolver = PathResolver(self.workdir, topology.source.parent)
         self._switches = SwitchCollection(topology.switches)
@@ -115,6 +121,33 @@ class Lab:
         self._started = False
         self._stopped = False
         self._kernel: object | None = None
+
+    def _resolve_backend_options(
+        self,
+        *,
+        bmv2_exe: str | None,
+        grpc_base: int | None,
+        thrift_base: int | None,
+        device_id_base: int | None,
+    ) -> dict[str, object]:
+        """把旧后端参数交给插件补默认值。
+
+        Note:
+            插件是这些默认值的唯一来源；``Lab`` 只保留旧参数入口。
+        """
+        from .plugins.mininet_bmv2.options import normalize_options
+
+        raw = {
+            key: value
+            for key, value in {
+                "bmv2_exe": bmv2_exe,
+                "grpc_base": grpc_base,
+                "thrift_base": thrift_base,
+                "device_id_base": device_id_base,
+            }.items()
+            if value is not None
+        }
+        return normalize_options(raw)
 
     @staticmethod
     def _resolve_plugin(
@@ -186,10 +219,10 @@ class Lab:
         allow_external_outputs: bool = False,
         p4c: str = "p4c-bm2-ss",
         p4c_args: Sequence[str] = (),
-        bmv2_exe: str = "simple_switch_grpc",
-        grpc_base: int = 50051,
-        thrift_base: int = 9090,
-        device_id_base: int = 0,
+        bmv2_exe: str | None = None,
+        grpc_base: int | None = None,
+        thrift_base: int | None = None,
+        device_id_base: int | None = None,
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
         quiet: bool = False,
@@ -281,6 +314,15 @@ class Lab:
             raise PlanError("cannot modify groups after Lab.start()")
         if self._stopped:
             raise PlanError("cannot modify groups after Lab.stop()")
+
+    def _backend_options(self) -> dict[str, object]:
+        """返回旧后端参数对应的插件选项。"""
+        return {
+            "bmv2_exe": self.bmv2_exe,
+            "grpc_base": self.grpc_base,
+            "thrift_base": self.thrift_base,
+            "device_id_base": self.device_id_base,
+        }
 
     def _make_plan(self) -> TopologyPlan:
         assignments: dict[str, ProgramOverride] = {}
@@ -419,6 +461,7 @@ class Lab:
             self.plan,
             flows_path=self._flows_path,
             control_socket=self._control_socket,
+            options=self._backend_options(),
         )
         self._network.start()
         self._started = True
@@ -609,7 +652,11 @@ class Lab:
         from .control.server import default_socket_path
         from .flows.apply import apply_flows
         from .flows.config import FlowConfig
-        from .kernel import ExperimentKernel, LabConfig
+        from .kernel import (
+            ExperimentKernel,
+            LabConfig,
+            prepare_plugin_options,
+        )
         from .model.run import RunStore
         from .plugins.mininet_bmv2 import Bmv2Channel
         from .shell.lab import artifacts_by_switch
@@ -637,6 +684,12 @@ class Lab:
             self._flows_path = self._resolve_flow_path(flows)
 
         plugin = self._plugin
+        plugin_options: dict[str, object] = {
+            "log_dir": str(plan.log_dir),
+            "control_socket": str(self._control_socket),
+        }
+        if self.plugin_name == "mininet-bmv2":
+            plugin_options.update(self._backend_options())
         config = LabConfig(
             plugin=self.plugin_name,
             workdir=self.workdir,
@@ -651,11 +704,9 @@ class Lab:
             pcap_dir=plan.pcap_dir,
             quiet=self.quiet,
             timeout=10.0,
-            plugin_options={
-                "log_dir": str(plan.log_dir),
-                "control_socket": str(self._control_socket),
-            },
+            plugin_options=plugin_options,
         )
+        config = prepare_plugin_options(config, plugin)
         # 迁移期：Mininet 数据面仍由网络自身写 run.json，避免双写；
         # 其他插件（如 fake）由内核写。M10 统一去掉网络写入。
         run_store = (
