@@ -25,7 +25,7 @@ def write_topology(tmp_path) -> Topology:
     payload = {
         "name": "fake-e2e",
         "hosts": {"h1": {"ip": "10.0.0.1/24"}},
-        "switches": {"s1": {"p4_source": "main.p4"}},
+        "switches": {"s1": {"switch_type": "fake", "p4_source": "main.p4"}},
         "links": [["h1", "s1-p1"]],
     }
     path = tmp_path / "topology.json"
@@ -111,7 +111,7 @@ def test_fake_plugin_drives_the_kernel_end_to_end(tmp_path):
     assert record.started_at is not None
     assert record.finished_at is not None
     assert record.error is None
-    assert record.switches["s1"]["switch_type"] == "bmv2"
+    assert record.switches["s1"]["switch_type"] == "fake"
     assert record.switches["s1"]["device_id"] == 0
     assert record.switches["s1"]["control"] == {
         "kind": "fake",

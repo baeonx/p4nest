@@ -88,12 +88,28 @@ def test_validate_rejects_unknown_switch(tmp_path):
         Topology.from_file(path)
 
 
-def test_validate_rejects_unsupported_switch_type(tmp_path):
+def test_validate_accepts_plugin_specific_switch_type(tmp_path):
     payload = minimal_payload()
     payload["switches"]["s1"] = {"switch_type": "tofino"}
     path = write_topology(tmp_path, payload)
 
-    with pytest.raises(TopologyError, match="unsupported switch_type"):
+    topology = Topology.from_file(path)
+
+    assert topology.switches["s1"].switch_type == "tofino"
+
+
+def test_from_file_keeps_missing_switch_type_unresolved(tmp_path):
+    topology = Topology.from_file(write_topology(tmp_path, minimal_payload()))
+
+    assert topology.switches["s1"].switch_type is None
+
+
+def test_validate_rejects_empty_switch_type(tmp_path):
+    payload = minimal_payload()
+    payload["switches"]["s1"] = {"switch_type": "   "}
+    path = write_topology(tmp_path, payload)
+
+    with pytest.raises(TopologyError, match="switch_type"):
         Topology.from_file(path)
 
 

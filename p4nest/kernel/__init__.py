@@ -17,6 +17,7 @@ from __future__ import annotations
 from .capabilities import (
     RequirementSet,
     ensure_capabilities,
+    ensure_switch_types,
     infer_requirements,
     negotiate,
 )
@@ -34,6 +35,7 @@ from .errors import (
     KernelError,
     PluginConflictError,
     PluginNotFoundError,
+    UnsupportedSwitchTypeError,
 )
 from .experiment import ExperimentKernel
 from .registry import BUILTINS, PluginRegistry
@@ -55,7 +57,9 @@ __all__ = [
     "PluginRegistry",
     "RequirementSet",
     "StateMachine",
+    "UnsupportedSwitchTypeError",
     "ensure_capabilities",
+    "ensure_switch_types",
     "infer_requirements",
     "legacy_plugin_options",
     "negotiate",

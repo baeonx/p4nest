@@ -295,6 +295,12 @@ class Lab:
                     group=group.name,
                 )
 
+        manifest = self._plugin.manifest
+        default_switch_type = (
+            manifest.switch_types[0]
+            if len(manifest.switch_types) == 1
+            else None
+        )
         builder = PlanBuilder(
             workdir=self.workdir,
             program=self.program,
@@ -302,6 +308,7 @@ class Lab:
             p4_source=self.p4_source,
             build_dir=self.build_dir,
             allow_external_outputs=self.allow_external_outputs,
+            default_switch_type=default_switch_type,
             bmv2_exe=self.bmv2_exe,
             grpc_base=self.grpc_base,
             thrift_base=self.thrift_base,
@@ -309,7 +316,15 @@ class Lab:
             log_dir=self.log_dir,
             pcap_dir=self.pcap_dir,
         )
-        return builder.build(self.topology, assignments=assignments)
+        plan = builder.build(self.topology, assignments=assignments)
+        from .kernel import ensure_switch_types
+        from .kernel.errors import UnsupportedSwitchTypeError
+
+        try:
+            ensure_switch_types(plan, manifest)
+        except UnsupportedSwitchTypeError as exc:
+            raise PlanError(str(exc)) from exc
+        return plan
 
     @staticmethod
     def _artifacts_ok(program: object) -> bool:

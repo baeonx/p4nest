@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from p4nest.errors import NetworkError
+from p4nest.errors import NetworkError, PlanError
 from p4nest.flows.config import FlowConfig
 from p4nest.kernel.errors import ConfigurationError
 from p4nest.model.run import RunStore
@@ -16,12 +16,15 @@ from p4nest.session import Lab
 from p4nest.topology import Topology
 
 
-def write_topology(tmp_path) -> Topology:
+def write_topology(tmp_path, *, switch_type: str | None = None) -> Topology:
     (tmp_path / "main.p4").write_text("// fake program\n", encoding="utf-8")
+    switch: dict[str, object] = {"p4_source": "main.p4"}
+    if switch_type is not None:
+        switch["switch_type"] = switch_type
     payload = {
         "name": "lab-fake",
         "hosts": {"h1": {"ip": "10.0.0.1/24"}},
-        "switches": {"s1": {"p4_source": "main.p4"}},
+        "switches": {"s1": switch},
         "links": [["h1", "s1-p1"]],
     }
     path = tmp_path / "topology.json"
@@ -73,6 +76,21 @@ def test_from_topology_accepts_a_plugin_name(tmp_path):
     )
 
     assert lab.plugin_name == "fake"
+
+
+def test_fake_plugin_fills_missing_switch_type(tmp_path):
+    lab = Lab(write_topology(tmp_path), plugin="fake")
+
+    lab.build()
+
+    assert lab.plan.switches["s1"].switch_type == "fake"
+
+
+def test_lab_rejects_switch_type_the_plugin_does_not_support(tmp_path):
+    lab = Lab(write_topology(tmp_path, switch_type="bmv2"), plugin="fake")
+
+    with pytest.raises(PlanError, match="bmv2"):
+        lab.build()
 
 
 def test_fake_plugin_builds_with_its_own_compiler(tmp_path):

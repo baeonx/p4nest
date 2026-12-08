@@ -143,7 +143,7 @@ class SwitchSpec:
 
     Attributes:
         name: 交换机名，同时是拓扑中的唯一键。
-        switch_type: 后端类型；当前只支持 ``"bmv2"``。
+        switch_type: 期望的后端类型；省略时由所选插件补全。
         p4_source: P4 源文件路径，相对拓扑文件或工作目录解析。
         program: 预编译 JSON 路径；与 ``p4_source`` 二选一。
         p4: ``program`` 的别名。
@@ -158,7 +158,7 @@ class SwitchSpec:
     """
 
     name: str
-    switch_type: str = "bmv2"
+    switch_type: str | None = None
     p4_source: str | None = None
     program: str | None = None
     p4: str | None = None
@@ -292,10 +292,9 @@ def _validate_switches(switches: Mapping[str, SwitchSpec]) -> list[str]:
         if not switch.name:
             issues.append("switch with empty name")
             continue
-        if switch.switch_type != "bmv2":
+        if switch.switch_type is not None and not switch.switch_type.strip():
             issues.append(
-                f"switch {switch.name}: unsupported switch_type "
-                f"{switch.switch_type!r} (only 'bmv2')"
+                f"switch {switch.name}: switch_type must not be empty"
             )
         if switch.cpu_port is not None and not 1 <= switch.cpu_port <= 65535:
             issues.append(f"switch {switch.name}: cpu_port out of range")
@@ -489,8 +488,7 @@ class Topology:
                 name=switch_name,
                 switch_type=_optional_str(
                     entry.get("switch_type"), f"switches.{switch_name}.switch_type"
-                )
-                or "bmv2",
+                ),
                 p4_source=_optional_str(
                     entry.get("p4_source"), f"switches.{switch_name}.p4_source"
                 ),
@@ -580,7 +578,10 @@ class Topology:
         lines.append(f"switches: {len(self.switches)}")
         for switch in self.switches.values():
             source = f" p4_source={switch.p4_source}" if switch.p4_source else ""
-            lines.append(f"  {switch.name} type={switch.switch_type}{source}")
+            switch_type = (
+                f" type={switch.switch_type}" if switch.switch_type else ""
+            )
+            lines.append(f"  {switch.name}{switch_type}{source}")
         lines.append(f"links: {len(self.links)}")
         for link in self.links:
             delay = f" latency={link.latency}" if link.latency != "0ms" else ""

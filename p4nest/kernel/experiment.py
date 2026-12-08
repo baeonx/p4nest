@@ -30,6 +30,7 @@ from ..contracts.dataplane import DataPlaneHandle, DataPlaneRequest
 from ..contracts.plugin import EnvironmentPlugin
 from ..model.run import RunRecord, RunStore
 from ..model.runtime import HostRuntime, SwitchRuntime
+from .capabilities import ensure_switch_types
 from .config import LabConfig
 from .errors import (
     CapabilityError,
@@ -157,12 +158,15 @@ class ExperimentKernel:
         Raises:
             ExperimentBusyError: 已有活动实验。
             InvalidStateTransition: 当前状态不允许进入 ``PLANNED``。
+            UnsupportedSwitchTypeError: 计划中的类型未被插件声明。
         """
         with self._lock:
             if self._busy:
                 raise ExperimentBusyError(
                     "another experiment is still active; stop it before starting"
                 )
+            if plan is not None:
+                ensure_switch_types(plan, self._plugin.manifest)
             self._topology = topology
             self._plan = plan
             self._state.advance(ExperimentState.PLANNED)

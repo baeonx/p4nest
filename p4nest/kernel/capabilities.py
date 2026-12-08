@@ -22,7 +22,7 @@ from typing import Any
 
 from ..contracts.diagnostics import Diagnostic
 from ..contracts.plugin import KNOWN_CAPABILITIES, PluginManifest
-from .errors import CapabilityError
+from .errors import CapabilityError, UnsupportedSwitchTypeError
 
 _ZERO_LATENCY = frozenset({"0ms", "0us", "0s", ""})
 
@@ -277,6 +277,33 @@ def negotiate(
             )
         )
     return tuple(diagnostics)
+
+
+def ensure_switch_types(plan: Any, manifest: PluginManifest) -> None:
+    """确认计划中的 ``switch_type`` 都被插件声明。
+
+    Args:
+        plan: 已构建的拓扑计划；只读取 ``switches[*].switch_type``。
+        manifest: 所选插件的 manifest。
+
+    Raises:
+        UnsupportedSwitchTypeError: 至少一个计划类型未被插件声明。
+    """
+    switches = getattr(plan, "switches", None)
+    if not isinstance(switches, Mapping):
+        return
+    planned = {
+        str(switch.switch_type)
+        for switch in switches.values()
+        if getattr(switch, "switch_type", None)
+    }
+    unsupported = planned - set(manifest.switch_types)
+    if unsupported:
+        raise UnsupportedSwitchTypeError(
+            unsupported,
+            manifest.switch_types,
+            plugin=manifest.name,
+        )
 
 
 def ensure_capabilities(

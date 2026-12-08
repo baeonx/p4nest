@@ -91,6 +91,7 @@ class PlanBuilder:
         p4_source: PathLike | None = None,
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
+        default_switch_type: str | None = "bmv2",
         bmv2_exe: str = "simple_switch_grpc",
         grpc_base: int = 50051,
         thrift_base: int = 9090,
@@ -107,6 +108,8 @@ class PlanBuilder:
             p4_source: 默认 P4 源文件。
             build_dir: 构建产物目录。
             allow_external_outputs: 是否允许产物写到工作区外。
+            default_switch_type: 拓扑省略 ``switch_type`` 时使用的类型；
+                ``None`` 表示必须由拓扑显式声明。
             bmv2_exe: 默认 BMv2 可执行文件。
             grpc_base: gRPC 端口起始值。
             thrift_base: Thrift 端口起始值。
@@ -115,8 +118,10 @@ class PlanBuilder:
             pcap_dir: 抓包目录。
 
         Raises:
-            PlanError: 可执行文件为空，或端口/device 基准值越界。
+            PlanError: 默认类型或可执行文件为空，或端口/device 基准值越界。
         """
+        if default_switch_type is not None and not default_switch_type.strip():
+            raise PlanError("default_switch_type must not be empty")
         if not bmv2_exe or not bmv2_exe.strip():
             raise PlanError("bmv2_exe must not be empty")
         if not 1 <= grpc_base <= 65535:
@@ -134,6 +139,7 @@ class PlanBuilder:
         self.p4_source = str(p4_source) if p4_source is not None else None
         self.build_dir = build_dir
         self.allow_external_outputs = allow_external_outputs
+        self.default_switch_type = default_switch_type
         self.bmv2_exe = bmv2_exe
         self.grpc_base = grpc_base
         self.thrift_base = thrift_base
@@ -264,7 +270,7 @@ class PlanBuilder:
         for switch, group, program_plan, grpc_port, thrift_port, device_id in pending:
             switch_plans[switch.name] = SwitchPlan(
                 name=switch.name,
-                switch_type=switch.switch_type,
+                switch_type=self._switch_type(switch),
                 device_id=device_id,
                 grpc_port=grpc_port,
                 thrift_port=thrift_port,
@@ -288,6 +294,17 @@ class PlanBuilder:
             pcap_dir=pcap_dir,
             build_dir=build_dir,
         )
+
+    def _switch_type(self, switch: SwitchSpec) -> str:
+        """返回交换机类型；省略时使用计划默认值。
+
+        Raises:
+            PlanError: 拓扑与构建器都没有给出类型。
+        """
+        switch_type = switch.switch_type or self.default_switch_type
+        if switch_type is None:
+            raise PlanError(f"switch {switch.name}: switch_type is required")
+        return switch_type
 
     def _resolve_source(
         self,

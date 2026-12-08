@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,10 +8,11 @@ from p4nest.flows.config import FlowConfig
 from p4nest.kernel.capabilities import (
     RequirementSet,
     ensure_capabilities,
+    ensure_switch_types,
     infer_requirements,
     negotiate,
 )
-from p4nest.kernel.errors import CapabilityError
+from p4nest.kernel.errors import CapabilityError, UnsupportedSwitchTypeError
 from p4nest.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
 
 
@@ -125,6 +127,23 @@ def test_bandwidth_requires_qos():
     )
 
     assert "qos" in infer_requirements(topology(links=(link,)))
+
+
+def test_ensure_switch_types_accepts_supported_types():
+    plan = SimpleNamespace(
+        switches={"s1": SimpleNamespace(switch_type="fake")}
+    )
+
+    ensure_switch_types(plan, manifest("dataplane"))
+
+
+def test_ensure_switch_types_rejects_unsupported_types():
+    plan = SimpleNamespace(
+        switches={"s1": SimpleNamespace(switch_type="bmv2")}
+    )
+
+    with pytest.raises(UnsupportedSwitchTypeError, match="bmv2"):
+        ensure_switch_types(plan, manifest("dataplane"))
 
 
 def test_mixed_switch_types_require_multi_switch_type():

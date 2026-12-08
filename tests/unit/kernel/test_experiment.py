@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,7 @@ from p4nest.kernel.errors import (
     CapabilityError,
     ExperimentBusyError,
     InvalidStateTransition,
+    UnsupportedSwitchTypeError,
 )
 from p4nest.kernel.experiment import ExperimentKernel
 from p4nest.kernel.state import ExperimentState
@@ -192,6 +194,18 @@ def make_kernel(tmp_path, events, *, fail_ready=False, fail_install=False, contr
         topology=topology(),
         run_store=RunStore(log_dir),
     )
+
+
+def test_bind_plan_rejects_switch_type_outside_plugin_manifest(tmp_path):
+    kernel = make_kernel(tmp_path, [])
+    plan = SimpleNamespace(
+        switches={"s1": SimpleNamespace(switch_type="bmv2")}
+    )
+
+    with pytest.raises(UnsupportedSwitchTypeError, match="bmv2"):
+        kernel.bind_plan(topology(), plan=plan)
+
+    assert kernel.busy is False
 
 
 def drive_to_ready(kernel):

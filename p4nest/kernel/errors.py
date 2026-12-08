@@ -14,6 +14,8 @@ Thread safety:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ..errors import P4NestError
 
 
@@ -61,6 +63,31 @@ class CapabilityError(KernelError):
         """保存缺失能力，供调用方生成诊断。"""
         self.missing = missing
         super().__init__(message)
+
+
+class UnsupportedSwitchTypeError(KernelError):
+    """所选插件没有声明计划中的 ``switch_type``。
+
+    Attributes:
+        unsupported: 插件不支持的类型，按字母序排列。
+        supported: 插件声明的类型，按字母序排列。
+    """
+
+    def __init__(
+        self,
+        unsupported: Sequence[str],
+        supported: Sequence[str],
+        *,
+        plugin: str,
+    ) -> None:
+        """记录不支持的类型与插件的可用类型。"""
+        self.unsupported = tuple(sorted(unsupported))
+        self.supported = tuple(sorted(supported))
+        available = ", ".join(self.supported) or "<none>"
+        super().__init__(
+            f"plugin {plugin!r} does not support switch_type(s): "
+            f"{', '.join(self.unsupported)}; supported: {available}"
+        )
 
 
 class ExperimentBusyError(KernelError):
