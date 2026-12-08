@@ -160,6 +160,24 @@ def prepare(monkeypatch, tmp_path):
     return lab, plan, network, events
 
 
+def test_legacy_connect_uses_runtime_ports(monkeypatch, tmp_path):
+    lab, _, network, _ = prepare(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "p4nest.network.build_network", lambda plan, **kwargs: network
+    )
+    lab.start()
+    lab.wait_ready()
+
+    def factory(name, address, device_id, request_dump=None):
+        return FakeController(name, address, device_id, request_dump)
+
+    monkeypatch.setattr("p4nest.p4rt.Bmv2Controller", factory)
+
+    lab.connect()
+
+    assert lab.controllers["s1"].address == "127.0.0.1:50051"
+
+
 def test_legacy_start_passes_backend_options_to_builder(monkeypatch, tmp_path):
     lab, _, network, _ = prepare(monkeypatch, tmp_path)
     seen = {}

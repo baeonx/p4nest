@@ -5,7 +5,7 @@ Responsibilities:
     - 冻结路径与映射，供内核、插件与外壳共享。
 
 Boundaries:
-    - 不解析拓扑文件，也不决定端口分配；这些属于计划构建器。
+    - 不解析拓扑文件，也不决定端口分配；这些属于环境插件。
     - 不依赖 Mininet、gRPC 或 P4Runtime。
 
 Thread safety:
@@ -62,9 +62,6 @@ class SwitchPlan:
         name: 交换机名。
         switch_type: 后端类型。
         device_id: P4Runtime device ID。
-        grpc_port: P4Runtime gRPC 端口。
-        thrift_port: Thrift 端口。
-        bmv2_exe: BMv2 可执行文件。
         program_plan: 该交换机使用的程序；``None`` 表示无 P4。
         group: 所属组名。
         log_file: 交换机日志路径。
@@ -76,9 +73,6 @@ class SwitchPlan:
     name: str
     switch_type: str
     device_id: int
-    grpc_port: int
-    thrift_port: int
-    bmv2_exe: str
     program_plan: ProgramPlan | None
     group: str | None
     log_file: Path
@@ -191,7 +185,6 @@ class TopologyPlan:
             groups = f" group={plan.group}" if plan.group else ""
             lines.append(
                 f"  {plan.name} device_id={plan.device_id} "
-                f"grpc={plan.grpc_port} thrift={plan.thrift_port} "
                 f"program={program}{groups}"
             )
         return "\n".join(lines)

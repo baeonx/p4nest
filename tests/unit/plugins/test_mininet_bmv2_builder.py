@@ -99,15 +99,12 @@ def test_plan_topo_applies_option_bases_and_switch_overrides(tmp_path):
     assert nodes["s2"]["thrift_port"] == 40003
 
 
-def test_plan_topo_without_options_uses_plan_ports(tmp_path):
+def test_plan_topo_without_options_uses_plugin_defaults(tmp_path):
     topology = make_topology(tmp_path, SwitchSpec(name="s1", p4_source="main.p4"))
     switches = {
         "s1": SimpleNamespace(
             program=None,
             device_id=0,
-            grpc_port=51000,
-            thrift_port=9100,
-            bmv2_exe="/opt/legacy_switch_grpc",
             log_file=tmp_path / "logs" / "s1" / "p4.log",
             pcap_dump=tmp_path / "pcaps",
             cpu_port=None,
@@ -123,9 +120,9 @@ def test_plan_topo_without_options_uses_plan_ports(tmp_path):
     topo = _PlanTopo(plan)
 
     node = dict(topo.g.nodes(data=True))["s1"]
-    assert node["sw_path"] == "/opt/legacy_switch_grpc"
-    assert node["grpc_port"] == 51000
-    assert node["thrift_port"] == 9100
+    assert node["sw_path"] == "simple_switch_grpc"
+    assert node["grpc_port"] == 50051
+    assert node["thrift_port"] == 9090
 
 
 def test_duplicate_explicit_ports_are_rejected(tmp_path):

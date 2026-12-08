@@ -351,9 +351,6 @@ class Lab:
             build_dir=self.build_dir,
             allow_external_outputs=self.allow_external_outputs,
             default_switch_type=default_switch_type,
-            bmv2_exe=self.bmv2_exe,
-            grpc_base=self.grpc_base,
-            thrift_base=self.thrift_base,
             device_id_base=self.device_id_base,
             log_dir=self.log_dir,
             pcap_dir=self.pcap_dir,
@@ -496,11 +493,12 @@ class Lab:
 
         controllers: dict[str, object] = {}
         try:
-            for name, switch in self.plan.switches.items():
+            for name in self.plan.switches:
+                runtime = self._network.switches[name]
                 controller = Bmv2Controller(
                     name=name,
-                    address=f"127.0.0.1:{switch.grpc_port}",
-                    device_id=switch.device_id,
+                    address=f"127.0.0.1:{runtime.grpc_port}",
+                    device_id=runtime.device_id,
                     request_dump=self.plan.log_dir / name / "requests.txt",
                 )
                 controller.connect()

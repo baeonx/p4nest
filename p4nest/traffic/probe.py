@@ -125,7 +125,7 @@ class PacketProbe(TrafficService):
                 grpc_port=switch.grpc_port,
                 device_id=switch.device_id,
             )
-            for name, switch in lab.plan.switches.items()
+            for name, switch in network.switches.items()
         }
         return cls(
             hosts=hosts,

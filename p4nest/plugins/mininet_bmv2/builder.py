@@ -147,21 +147,14 @@ class _PlanTopo(Topo):
             NetworkError: 链路端点组合或端口配置不受支持。
         """
         Topo.__init__(self)
-        if options is None:
-            # 兼容直接调用 build_network(plan) 的旧脚本：B1 期间回退到计划值。
-            default_executable = None
-            ports = {
-                name: (switch.grpc_port, switch.thrift_port)
-                for name, switch in plan.switches.items()
-            }
-        else:
-            default_executable = _option_executable(options)
-            ports = _resolve_switch_ports(plan, options)
+        settings = options or {}
+        default_executable = _option_executable(settings)
+        ports = _resolve_switch_ports(plan, settings)
         for name, switch in plan.switches.items():
             console_log = plan.log_dir / name / "console.log"
             spec = plan.topology.switches[name]
             grpc_port, thrift_port = ports[name]
-            executable = spec.bmv2_exe or default_executable or switch.bmv2_exe
+            executable = spec.bmv2_exe or default_executable
             self.addSwitch(
                 name,
                 cls=Bmv2Switch,

@@ -91,6 +91,7 @@ class FakePlan:
 class FakeNetwork:
     def __init__(self) -> None:
         self.hosts = {"h1": FakeHost()}
+        self.switches = {"s1": FakePlanSwitch()}
 
 
 class FakeLab:

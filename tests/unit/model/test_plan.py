@@ -26,9 +26,6 @@ def make_switch_plan(
         name=name,
         switch_type="bmv2",
         device_id=0,
-        grpc_port=50051,
-        thrift_port=9090,
-        bmv2_exe="simple_switch_grpc",
         program_plan=program_plan,
         group=group,
         log_file=tmp_path / name / "p4.log",
@@ -115,7 +112,9 @@ def test_topology_plan_summary_lists_programs_and_switches(tmp_path):
 
     assert "programs: 1" in summary
     assert "main: source=" in summary
-    assert "s1 device_id=0 grpc=50051 thrift=9090 program=main" in summary
+    assert "s1 device_id=0 program=main" in summary
+    assert "grpc=" not in summary
+    assert "thrift=" not in summary
 
 
 def test_switches_for_returns_switches_using_the_program(tmp_path):

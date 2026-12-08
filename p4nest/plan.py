@@ -1,7 +1,7 @@
 """计划构建器：把拓扑与程序选项变成 ``TopologyPlan``。
 
 Responsibilities:
-    - 分配端口与 device ID，解析程序源与产物路径。
+    - 分配 device ID，解析程序源与产物路径。
     - 校验输出路径位于允许目录内。
 
 Boundaries:
@@ -92,9 +92,6 @@ class PlanBuilder:
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
         default_switch_type: str | None = "bmv2",
-        bmv2_exe: str = "simple_switch_grpc",
-        grpc_base: int = 50051,
-        thrift_base: int = 9090,
         device_id_base: int = 0,
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
@@ -110,24 +107,15 @@ class PlanBuilder:
             allow_external_outputs: 是否允许产物写到工作区外。
             default_switch_type: 拓扑省略 ``switch_type`` 时使用的类型；
                 ``None`` 表示必须由拓扑显式声明。
-            bmv2_exe: 默认 BMv2 可执行文件。
-            grpc_base: gRPC 端口起始值。
-            thrift_base: Thrift 端口起始值。
             device_id_base: device ID 起始值。
             log_dir: 日志目录。
             pcap_dir: 抓包目录。
 
         Raises:
-            PlanError: 默认类型或可执行文件为空，或端口/device 基准值越界。
+            PlanError: 默认类型为空，或 device 基准值越界。
         """
         if default_switch_type is not None and not default_switch_type.strip():
             raise PlanError("default_switch_type must not be empty")
-        if not bmv2_exe or not bmv2_exe.strip():
-            raise PlanError("bmv2_exe must not be empty")
-        if not 1 <= grpc_base <= 65535:
-            raise PlanError("grpc_base must be within 1..65535")
-        if not 1 <= thrift_base <= 65535:
-            raise PlanError("thrift_base must be within 1..65535")
         if device_id_base < 0:
             raise PlanError("device_id_base must be >= 0")
 
@@ -140,9 +128,6 @@ class PlanBuilder:
         self.build_dir = build_dir
         self.allow_external_outputs = allow_external_outputs
         self.default_switch_type = default_switch_type
-        self.bmv2_exe = bmv2_exe
-        self.grpc_base = grpc_base
-        self.thrift_base = thrift_base
         self.device_id_base = device_id_base
         self.log_dir = log_dir
         self.pcap_dir = pcap_dir
@@ -160,10 +145,10 @@ class PlanBuilder:
             assignments: 交换机名到程序覆盖的映射。
 
         Returns:
-            路径已解析、端口已分配的计划。
+            路径已解析、device ID 已分配的计划。
 
         Raises:
-            PlanError: 覆盖引用未知交换机、端口冲突或产物路径非法。
+            PlanError: 覆盖引用未知交换机、device ID 冲突或产物路径非法。
         """
         topology.validate()
         assignments = dict(assignments or {})
@@ -177,24 +162,16 @@ class PlanBuilder:
         pcap_dir = self._resolve_dir(self.pcap_dir, "pcaps", workdir)
         build_dir = self._resolve_dir(self.build_dir, "build", workdir)
 
-        explicit_ports: list[tuple[str, str, int]] = []
         explicit_devices: list[tuple[str, str, int]] = []
         for switch in topology.switches.values():
-            if switch.grpc_port is not None:
-                explicit_ports.append((switch.name, "grpc_port", switch.grpc_port))
-            if switch.thrift_port is not None:
-                explicit_ports.append((switch.name, "thrift_port", switch.thrift_port))
             if switch.device_id is not None:
                 explicit_devices.append((switch.name, "device_id", switch.device_id))
 
-        _check_duplicates(explicit_ports, "port")
         _check_duplicates(explicit_devices, "device_id")
-
-        used_ports = {value for _, _, value in explicit_ports}
         used_devices = {value for _, _, value in explicit_devices}
 
         pending: list[
-            tuple[SwitchSpec, str | None, ProgramPlan | None, int, int, int]
+            tuple[SwitchSpec, str | None, ProgramPlan | None, int]
         ] = []
         program_keys: list[
             tuple[Path | None, Path, Path]
@@ -203,10 +180,6 @@ class PlanBuilder:
         used_names: set[str] = set()
 
         for switch in topology.switches.values():
-            grpc_port = self._take_port(switch.grpc_port, used_ports, self.grpc_base)
-            thrift_port = self._take_port(
-                switch.thrift_port, used_ports, self.thrift_base
-            )
             device_id = self._take_device(
                 switch.device_id, used_devices, self.device_id_base
             )
@@ -236,9 +209,7 @@ class PlanBuilder:
                         "both p4 and p4info are required"
                     )
                 if program_path is None:
-                    pending.append(
-                        (switch, group, None, grpc_port, thrift_port, device_id)
-                    )
+                    pending.append((switch, group, None, device_id))
                     continue
                 self._require_file(program_path, f"switch {switch.name}: p4")
                 self._require_file(p4info_path, f"switch {switch.name}: p4info")
@@ -262,19 +233,14 @@ class PlanBuilder:
                 )
                 program_keys.append(key)
             program_plan = program_by_key[key]
-            pending.append(
-                (switch, group, program_plan, grpc_port, thrift_port, device_id)
-            )
+            pending.append((switch, group, program_plan, device_id))
 
         switch_plans: dict[str, SwitchPlan] = {}
-        for switch, group, program_plan, grpc_port, thrift_port, device_id in pending:
+        for switch, group, program_plan, device_id in pending:
             switch_plans[switch.name] = SwitchPlan(
                 name=switch.name,
                 switch_type=self._switch_type(switch),
                 device_id=device_id,
-                grpc_port=grpc_port,
-                thrift_port=thrift_port,
-                bmv2_exe=switch.bmv2_exe or self.bmv2_exe,
                 program_plan=program_plan,
                 group=group,
                 log_file=log_dir / switch.name / "p4.log",
@@ -468,19 +434,6 @@ class PlanBuilder:
         """确认预编译产物文件存在。"""
         if not path.is_file():
             raise PlanError(f"{context}: file does not exist: {path}")
-
-    @staticmethod
-    def _take_port(explicit: int | None, used: set[int], base: int) -> int:
-        """返回显式端口，或分配下一个空闲端口。"""
-        if explicit is not None:
-            return explicit
-        value = base
-        while value in used:
-            value += 1
-        if value > 65535:
-            raise PlanError("no free port available")
-        used.add(value)
-        return value
 
     @staticmethod
     def _take_device(explicit: int | None, used: set[int], base: int) -> int:
