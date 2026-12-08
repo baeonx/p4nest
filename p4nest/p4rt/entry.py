@@ -7,6 +7,13 @@ from p4.config.v1 import p4info_pb2
 from p4.v1 import p4runtime_pb2
 
 from ..errors import ControlPlaneError
+from ..flows.records import (
+    entry_from_dict,
+    entry_to_dict,
+    update_from_dict,
+    update_to_dict,
+    view_to_dict,
+)
 from ..model.table import TableEntrySpec, TableEntryView, TableUpdate
 from .codec import (
     decode_value,
@@ -259,93 +266,6 @@ def view_from_table_entry(
         action_profile_member_id=member_id,
         action_profile_group_id=group_id,
     )
-
-
-def entry_to_dict(entry: TableEntrySpec) -> dict[str, Any]:
-    if not isinstance(entry, TableEntrySpec):
-        raise ControlPlaneError("entry must be a TableEntrySpec")
-    return {
-        "table": entry.table,
-        "match": dict(entry.match),
-        "action": entry.action,
-        "params": dict(entry.params),
-        "priority": entry.priority,
-        "default_action": entry.default_action,
-        "action_profile_member_id": entry.action_profile_member_id,
-        "action_profile_group_id": entry.action_profile_group_id,
-    }
-
-
-def entry_from_dict(data: Any) -> TableEntrySpec:
-    if not isinstance(data, Mapping):
-        raise ControlPlaneError("entry must be a mapping")
-    table = data.get("table")
-    if not isinstance(table, str) or not table:
-        raise ControlPlaneError("entry table must be a non-empty string")
-    match = data.get("match", {})
-    params = data.get("params", {})
-    action = data.get("action")
-    priority = data.get("priority")
-    default_action = data.get("default_action", False)
-    action_profile_member_id = data.get("action_profile_member_id")
-    action_profile_group_id = data.get("action_profile_group_id")
-    if not isinstance(match, Mapping):
-        raise ControlPlaneError("entry match must be a mapping")
-    if not isinstance(params, Mapping):
-        raise ControlPlaneError("entry params must be a mapping")
-    if action is not None and (not isinstance(action, str) or not action):
-        raise ControlPlaneError("entry action must be a non-empty string")
-    if priority is not None and (
-        isinstance(priority, bool) or not isinstance(priority, int)
-    ):
-        raise ControlPlaneError("entry priority must be an integer")
-    if not isinstance(default_action, bool):
-        raise ControlPlaneError("entry default_action must be bool")
-    for label, value in (
-        ("action_profile_member_id", action_profile_member_id),
-        ("action_profile_group_id", action_profile_group_id),
-    ):
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, int) or value < 0
-        ):
-            raise ControlPlaneError(f"entry {label} must be a non-negative integer")
-    return TableEntrySpec(
-        table=table,
-        match=dict(match),
-        action=action,
-        params=dict(params),
-        priority=priority,
-        default_action=default_action,
-        action_profile_member_id=action_profile_member_id,
-        action_profile_group_id=action_profile_group_id,
-    )
-
-
-def update_to_dict(update: TableUpdate) -> dict[str, Any]:
-    return {"type": update.kind, "entry": entry_to_dict(update.entry)}
-
-
-def update_from_dict(data: Any) -> TableUpdate:
-    if not isinstance(data, Mapping):
-        raise ControlPlaneError("update must be a mapping")
-    kind = data.get("type")
-    if kind not in ("insert", "modify", "delete"):
-        raise ControlPlaneError(f"unsupported update type: {kind!r}")
-    entry = entry_from_dict(data.get("entry"))
-    return TableUpdate(kind, entry)
-
-
-def view_to_dict(view: TableEntryView) -> dict[str, Any]:
-    return {
-        "table": view.table,
-        "match": dict(view.match),
-        "action": view.action,
-        "params": dict(view.params),
-        "priority": view.priority,
-        "default": view.default,
-        "action_profile_member_id": view.action_profile_member_id,
-        "action_profile_group_id": view.action_profile_group_id,
-    }
 
 
 __all__ = [

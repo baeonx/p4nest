@@ -17,6 +17,8 @@ def test_manifest_capabilities_match_available_ports():
     assert isinstance(plugin.dataplane(), MininetDataPlane)
     assert "controlplane" in MANIFEST.capabilities
     assert isinstance(plugin.controlplane(), Bmv2ControlPlane)
+    assert "action_profile" in MANIFEST.capabilities
+    assert "packet_out" in MANIFEST.capabilities
     assert "probe" not in MANIFEST.capabilities
     assert plugin.probe() is None
 

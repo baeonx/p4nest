@@ -1,26 +1,45 @@
+"""运行时控制的崩溃恢复：把设备与 flows 拉回一致状态。
+
+Responsibilities:
+    - 读取未完成事务日志，判断设备与 flows 的当前状态。
+    - 在可判定时提交或回滚，否则标记 IN_DOUBT。
+
+Boundaries:
+    - 只通过 ``ControlChannel`` 访问设备。
+    - 不创建新事务，也不处理客户端请求。
+
+Thread safety:
+    - 由 ``ControlService`` 在启动或显式 recover 时串行调用。
+"""
+
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
-from p4.v1 import p4runtime_pb2
-
+from ..contracts.controlplane import ControlChannel
 from ..errors import ControlPlaneError
 from ..flows.config import FlowConfig
-from ..flows.store import FlowStore
-from ..p4rt.action_profile import (
-    ActionProfileGroupSpec,
-    ActionProfileMemberSpec,
+from ..flows.records import (
+    entry_from_dict,
     group_from_dict,
     member_from_dict,
 )
-from ..p4rt.entry import TableEntrySpec, TableUpdate, entry_from_dict
+from ..flows.store import FlowStore
+from ..model.table import (
+    ActionProfileGroupSpec,
+    ActionProfileMemberSpec,
+    TableEntrySpec,
+    TableUpdate,
+)
 from .journal import JournalStore, TransactionJournal
 
 logger = logging.getLogger("p4nest.control.recovery")
 
 
 def _entry_key(entry: TableEntrySpec) -> tuple[str, str, int | None, bool]:
+    """返回表项的规范化比较键。"""
     import json
 
     return (
@@ -32,6 +51,7 @@ def _entry_key(entry: TableEntrySpec) -> tuple[str, str, int | None, bool]:
 
 
 def _spec_from_view(view: Any) -> TableEntrySpec:
+    """把设备读回的视图转成表项值对象。"""
     return TableEntrySpec(
         table=view.table,
         match=dict(view.match),
@@ -45,25 +65,37 @@ def _spec_from_view(view: Any) -> TableEntrySpec:
 
 
 def _member_key(member: ActionProfileMemberSpec) -> tuple[str, int]:
+    """返回 member 的唯一键。"""
     return member.action_profile, member.member_id
 
 
 def _group_key(group: ActionProfileGroupSpec) -> tuple[str, int]:
+    """返回 group 的唯一键。"""
     return group.action_profile, group.group_id
 
 
 class RecoveryManager:
+    """根据事务日志把设备与 flows 恢复到一致状态。
+
+    Args:
+        channels: 交换机名到控制通道的映射。
+        flow_store: ``flows.json`` 存储。
+        journal_store: 事务日志存储。
+    """
+
     def __init__(
         self,
-        controllers: Mapping[str, Any],
+        channels: Mapping[str, ControlChannel],
         flow_store: FlowStore,
         journal_store: JournalStore,
     ) -> None:
-        self._controllers = dict(controllers)
+        """保存通道与存储。"""
+        self._channels = dict(channels)
         self._flow_store = flow_store
         self._journal_store = journal_store
 
     def recover_all(self) -> list[TransactionJournal]:
+        """恢复所有未完成事务；失败的事务标记为 IN_DOUBT。"""
         journals = self._journal_store.scan_incomplete()
         result: list[TransactionJournal] = []
         for journal in journals:
@@ -78,6 +110,11 @@ class RecoveryManager:
         return result
 
     def recover(self, journal: TransactionJournal) -> None:
+        """恢复单个事务。
+
+        Raises:
+            ControlPlaneError: 状态无法判定或回滚失败。
+        """
         if journal.tx_state in ("COMMITTED", "ABORTED"):
             self._journal_store.delete(journal.request_id)
             return
@@ -107,22 +144,26 @@ class RecoveryManager:
         self._set_in_doubt(journal, "mixed device states")
 
     def _finish_committed(self, journal: TransactionJournal) -> None:
+        """标记事务已提交并删除日志。"""
         journal.tx_state = "COMMITTED"
         self._save(journal)
         self._journal_store.delete(journal.request_id)
 
     def _finish_aborted(self, journal: TransactionJournal) -> None:
+        """标记事务已回滚并删除日志。"""
         journal.tx_state = "ABORTED"
         self._save(journal)
         self._journal_store.delete(journal.request_id)
 
     def _set_in_doubt(self, journal: TransactionJournal, error: str) -> None:
+        """标记事务无法判定并抛出错误。"""
         journal.tx_state = "IN_DOUBT"
         journal.error = error
         self._save(journal)
         raise ControlPlaneError(error)
 
     def _rollback(self, journal: TransactionJournal) -> None:
+        """按相反顺序回滚事务中的设备操作。"""
         journal.tx_state = "ABORTING"
         journal.set_step("rollback_started", True)
         self._save(journal)
@@ -140,6 +181,7 @@ class RecoveryManager:
 
     @staticmethod
     def _rollback_order(operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """返回回滚顺序：表项、group、member。"""
         order = {"table": 0, "group": 1, "member": 2}
         return sorted(
             operations,
@@ -147,7 +189,8 @@ class RecoveryManager:
         )
 
     def _rollback_operation(self, switch: str, operation: dict[str, Any]) -> None:
-        controller = self._controllers[switch]
+        """回滚单条设备操作。"""
+        channel = self._channels[switch]
         entity_type = operation.get("entity_type")
         old = operation.get("old")
         new = operation.get("new")
@@ -155,65 +198,55 @@ class RecoveryManager:
             old_spec = entry_from_dict(old) if old is not None else None
             new_spec = entry_from_dict(new) if new is not None else None
             if old_spec is None and new_spec is not None:
-                controller.write_batch([TableUpdate.delete(new_spec)])
+                channel.write_batch([TableUpdate.delete(new_spec)])
             elif old_spec is not None:
                 current = self._read_table(switch, old_spec)
                 if current is None:
-                    controller.write_batch([TableUpdate.insert(old_spec)])
+                    channel.write_batch([TableUpdate.insert(old_spec)])
                 elif _entry_key(current) == _entry_key(old_spec):
                     return
                 else:
-                    controller.write_batch([TableUpdate.modify(old_spec)])
+                    channel.write_batch([TableUpdate.modify(old_spec)])
             return
         if entity_type == "member":
             old_spec = member_from_dict(old) if old is not None else None
             new_spec = member_from_dict(new) if new is not None else None
             if old_spec is None and new_spec is not None:
-                controller.write_action_profile_member(
-                    new_spec, p4runtime_pb2.Update.DELETE
-                )
+                channel.delete_member(new_spec)
             elif old_spec is not None:
                 current = self._read_member(switch, old_spec)
                 if current is None:
-                    controller.write_action_profile_member(
-                        old_spec, p4runtime_pb2.Update.INSERT
-                    )
+                    channel.write_member(old_spec)
                 elif _member_key(current) == _member_key(old_spec):
                     return
                 else:
-                    controller.write_action_profile_member(
-                        old_spec, p4runtime_pb2.Update.MODIFY
-                    )
+                    channel.write_member(old_spec)
             return
         if entity_type == "group":
             old_spec = group_from_dict(old) if old is not None else None
             new_spec = group_from_dict(new) if new is not None else None
             if old_spec is None and new_spec is not None:
-                controller.write_action_profile_group(
-                    new_spec, p4runtime_pb2.Update.DELETE
-                )
+                channel.delete_group(new_spec)
             elif old_spec is not None:
                 current = self._read_group(switch, old_spec)
                 if current is None:
-                    controller.write_action_profile_group(
-                        old_spec, p4runtime_pb2.Update.INSERT
-                    )
+                    channel.write_group(old_spec)
                 elif _group_key(current) == _group_key(old_spec):
                     return
                 else:
-                    controller.write_action_profile_group(
-                        old_spec, p4runtime_pb2.Update.MODIFY
-                    )
+                    channel.write_group(old_spec)
             return
         raise ControlPlaneError(f"unknown journal entity type: {entity_type!r}")
 
     def _device_states(self, journal: TransactionJournal) -> list[str]:
+        """返回事务中每条操作对应的设备状态。"""
         result: list[str] = []
         for operation in journal.operations:
             result.append(self._device_state(journal.switch, operation))
         return result
 
     def _device_state(self, switch: str, operation: dict[str, Any]) -> str:
+        """判断单条操作在设备上处于 old、new 还是 other。"""
         entity_type = operation.get("entity_type")
         old = operation.get("old")
         new = operation.get("new")
@@ -261,6 +294,7 @@ class RecoveryManager:
         raise ControlPlaneError(f"unknown journal entity type: {entity_type!r}")
 
     def _flows_state(self, journal: TransactionJournal) -> str:
+        """判断事务在 flows 上处于 old、new 还是 other。"""
         try:
             config = self._flow_store.load()
         except Exception:
@@ -278,6 +312,7 @@ class RecoveryManager:
     def _flows_operation_state(
         self, config: FlowConfig, switch: str, operation: dict[str, Any]
     ) -> str:
+        """判断单条操作在 flows 上的状态。"""
         entity_type = operation.get("entity_type")
         old = operation.get("old")
         new = operation.get("new")
@@ -297,6 +332,7 @@ class RecoveryManager:
     def _flows_has(
         config: FlowConfig, switch: str, entity_type: str, record: Any
     ) -> bool:
+        """返回 flows 是否包含指定记录。"""
         if record is None:
             return False
         if entity_type == "table":
@@ -326,11 +362,12 @@ class RecoveryManager:
         *,
         table: str | None = None,
     ) -> TableEntrySpec | None:
+        """从设备读取指定表项；不存在时返回 None。"""
         if spec is None and table is None:
             return None
-        controller = self._controllers[switch]
+        channel = self._channels[switch]
         target = table or (spec.table if spec is not None else None)
-        views = controller.read(target)
+        views = channel.read(target)
         if spec is None:
             return None
         key = _entry_key(spec)
@@ -343,10 +380,11 @@ class RecoveryManager:
     def _read_member(
         self, switch: str, spec: ActionProfileMemberSpec | None
     ) -> ActionProfileMemberSpec | None:
+        """从设备读取指定 member；不存在时返回 None。"""
         if spec is None:
             return None
-        controller = self._controllers[switch]
-        for view in controller.read_action_profile_members(spec.action_profile):
+        channel = self._channels[switch]
+        for view in channel.read_members(spec.action_profile):
             current = ActionProfileMemberSpec(
                 action_profile=view.action_profile,
                 member_id=view.member_id,
@@ -360,10 +398,11 @@ class RecoveryManager:
     def _read_group(
         self, switch: str, spec: ActionProfileGroupSpec | None
     ) -> ActionProfileGroupSpec | None:
+        """从设备读取指定 group；不存在时返回 None。"""
         if spec is None:
             return None
-        controller = self._controllers[switch]
-        for view in controller.read_action_profile_groups(spec.action_profile):
+        channel = self._channels[switch]
+        for view in channel.read_groups(spec.action_profile):
             current = ActionProfileGroupSpec(
                 action_profile=view.action_profile,
                 group_id=view.group_id,
@@ -375,6 +414,7 @@ class RecoveryManager:
         return None
 
     def _save(self, journal: TransactionJournal) -> None:
+        """保存日志，并把写入失败翻译成 ``ControlPlaneError``。"""
         try:
             self._journal_store.save(journal)
         except Exception as exc:

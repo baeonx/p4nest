@@ -1,3 +1,17 @@
+"""运行时控制的 Unix socket 客户端。
+
+Responsibilities:
+    - 从 ``run.json`` 定位控制 socket。
+    - 把控制请求编码后发送，并把失败翻译成 ``ControlPlaneError``。
+
+Boundaries:
+    - 不执行设备写入，也不维护 journal；这些属于服务端。
+    - 不导入 protobuf 或具体控制器。
+
+Thread safety:
+    - 单个客户端实例不保证线程安全；每个线程使用独立连接。
+"""
+
 from __future__ import annotations
 
 import base64
@@ -5,41 +19,47 @@ import json
 import socket
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from ..errors import ControlPlaneError
-from ..p4rt.action_profile import (
-    ActionProfileGroupSpec,
-    ActionProfileMemberSpec,
+from ..flows.records import (
+    entry_to_dict,
     group_to_dict,
     member_to_dict,
+    update_to_dict,
 )
-from ..p4rt.entry import (
+from ..model.table import (
+    ActionProfileGroupSpec,
+    ActionProfileMemberSpec,
     TableEntrySpec,
     TableUpdate,
-    entry_to_dict,
-    update_to_dict,
 )
 from .protocol import ControlProtocol, ControlRequest, ControlResponse
 
 
 class SwitchClient:
-    def __init__(self, client: "ControlClient", switch: str) -> None:
+    """绑定单台交换机的便捷客户端。"""
+    def __init__(self, client: ControlClient, switch: str) -> None:
+        """保存底层客户端与交换机名。"""
         self._client = client
         self.switch = switch
 
     def insert(self, entry: TableEntrySpec) -> Any:
+        """插入一条表项。"""
         return self._client.request(
             "insert", switch=self.switch, payload={"entry": entry_to_dict(entry)}
         )
 
     def modify(self, entry: TableEntrySpec) -> Any:
+        """修改一条表项。"""
         return self._client.request(
             "modify", switch=self.switch, payload={"entry": entry_to_dict(entry)}
         )
 
     def delete(self, entry: TableEntrySpec) -> Any:
+        """删除一条表项。"""
         return self._client.request(
             "delete", switch=self.switch, payload={"entry": entry_to_dict(entry)}
         )
@@ -50,6 +70,7 @@ class SwitchClient:
         action: str,
         params: dict[str, Any] | None = None,
     ) -> Any:
+        """设置表的默认动作。"""
         return self._client.request(
             "set_default",
             switch=self.switch,
@@ -57,6 +78,7 @@ class SwitchClient:
         )
 
     def apply(self, updates: Sequence[TableUpdate]) -> Any:
+        """按顺序应用一批表项更新。"""
         return self._client.request(
             "apply",
             switch=self.switch,
@@ -64,12 +86,14 @@ class SwitchClient:
         )
 
     def read(self, table: str | None = None) -> Any:
+        """读取表项，可限定单张表。"""
         payload: dict[str, Any] = {}
         if table is not None:
             payload["table"] = table
         return self._client.request("read", switch=self.switch, payload=payload)
 
     def member_read(self, action_profile: str | None = None) -> Any:
+        """读取 action profile member。"""
         payload: dict[str, Any] = {}
         if action_profile is not None:
             payload["action_profile"] = action_profile
@@ -78,6 +102,7 @@ class SwitchClient:
         )
 
     def member_insert(self, member: ActionProfileMemberSpec) -> Any:
+        """插入一个 member。"""
         return self._client.request(
             "member_insert",
             switch=self.switch,
@@ -85,6 +110,7 @@ class SwitchClient:
         )
 
     def member_modify(self, member: ActionProfileMemberSpec) -> Any:
+        """修改一个 member。"""
         return self._client.request(
             "member_modify",
             switch=self.switch,
@@ -92,6 +118,7 @@ class SwitchClient:
         )
 
     def member_delete(self, member: ActionProfileMemberSpec) -> Any:
+        """删除一个 member。"""
         return self._client.request(
             "member_delete",
             switch=self.switch,
@@ -99,6 +126,7 @@ class SwitchClient:
         )
 
     def group_read(self, action_profile: str | None = None) -> Any:
+        """读取 action profile group。"""
         payload: dict[str, Any] = {}
         if action_profile is not None:
             payload["action_profile"] = action_profile
@@ -107,6 +135,7 @@ class SwitchClient:
         )
 
     def group_insert(self, group: ActionProfileGroupSpec) -> Any:
+        """插入一个 group。"""
         return self._client.request(
             "group_insert",
             switch=self.switch,
@@ -114,6 +143,7 @@ class SwitchClient:
         )
 
     def group_modify(self, group: ActionProfileGroupSpec) -> Any:
+        """修改一个 group。"""
         return self._client.request(
             "group_modify",
             switch=self.switch,
@@ -121,6 +151,7 @@ class SwitchClient:
         )
 
     def group_delete(self, group: ActionProfileGroupSpec) -> Any:
+        """删除一个 group。"""
         return self._client.request(
             "group_delete",
             switch=self.switch,
@@ -132,6 +163,11 @@ class SwitchClient:
         payload: bytes,
         metadata: dict[int, bytes] | None = None,
     ) -> Any:
+        """注入一个 packet-out 报文。
+
+        Raises:
+            ControlPlaneError: 报文为空或不是 bytes。
+        """
         if not isinstance(payload, (bytes, bytearray)) or not payload:
             raise ControlPlaneError("packet_out payload must be non-empty bytes")
         encoded_metadata = {
@@ -149,7 +185,14 @@ class SwitchClient:
 
 
 class ControlClient:
+    """连接到控制 socket 的 JSON 客户端。
+
+    Args:
+        socket_path: Unix socket 路径。
+        timeout: 连接与单次请求的超时秒数。
+    """
     def __init__(self, socket_path: str | Path, *, timeout: float = 30.0) -> None:
+        """保存 socket 路径与超时，不建立连接。"""
         self.socket_path = Path(socket_path)
         self.timeout = float(timeout)
         self._socket: socket.socket | None = None
@@ -159,7 +202,12 @@ class ControlClient:
     @classmethod
     def from_run(
         cls, run_json: str | Path, *, timeout: float = 30.0
-    ) -> "ControlClient":
+    ) -> ControlClient:
+        """从 ``run.json`` 读取 socket 并连接。
+
+        Raises:
+            ControlPlaneError: 文件不可读、实验未运行或缺少 socket 字段。
+        """
         path = Path(run_json)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -180,6 +228,11 @@ class ControlClient:
         return client
 
     def connect(self) -> None:
+        """在超时内重试连接 socket；已连接时直接返回。
+
+        Raises:
+            ControlPlaneError: 超时仍未连上。
+        """
         if self._socket is not None:
             return
         deadline = time.monotonic() + self.timeout
@@ -206,6 +259,11 @@ class ControlClient:
         )
 
     def switch(self, name: str) -> SwitchClient:
+        """返回绑定指定交换机的子客户端。
+
+        Raises:
+            ControlPlaneError: 交换机名为空。
+        """
         if not isinstance(name, str) or not name:
             raise ControlPlaneError("switch name must be a non-empty string")
         return SwitchClient(self, name)
@@ -218,6 +276,11 @@ class ControlClient:
         payload: dict[str, Any] | None = None,
         request_id: str | None = None,
     ) -> Any:
+        """发送一次请求并返回结果。
+
+        Raises:
+            ControlPlaneError: 传输失败或服务端返回失败。
+        """
         request_id = request_id or str(uuid.uuid4())
         request = ControlRequest(
             request_id=request_id,
@@ -231,6 +294,11 @@ class ControlClient:
         return response.result
 
     def _roundtrip(self, request: ControlRequest) -> ControlResponse:
+        """发送请求并解析响应；首次失败时重连一次。
+
+        Raises:
+            ControlPlaneError: 两次尝试都失败。
+        """
         last_error: Exception | None = None
         for attempt in range(2):
             try:
@@ -254,18 +322,23 @@ class ControlClient:
         )
 
     def ping(self) -> Any:
+        """探测服务是否存活。"""
         return self.request("ping")
 
     def journal_list(self) -> Any:
+        """列出事务日志。"""
         return self.request("journal_list")
 
     def journal_show(self, request_id: str) -> Any:
+        """查看指定事务日志。"""
         return self.request("journal_show", payload={"request_id": request_id})
 
     def recover(self) -> Any:
+        """触发未完成事务恢复。"""
         return self.request("recover")
 
     def close(self) -> None:
+        """关闭 socket 与读写缓冲；幂等。"""
         for item in (self._reader, self._writer):
             if item is not None:
                 try:
@@ -281,8 +354,10 @@ class ControlClient:
         self._reader = None
         self._writer = None
 
-    def __enter__(self) -> "ControlClient":
+    def __enter__(self) -> ControlClient:
+        """进入上下文，返回自身。"""
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        """退出上下文并关闭连接。"""
         self.close()

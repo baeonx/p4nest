@@ -21,29 +21,31 @@ import json
 import queue
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
+from ..contracts.controlplane import ControlChannel
 from ..errors import ControlPlaneError, FlowError
+from ..flows.records import (
+    entry_from_dict,
+    entry_to_dict,
+    group_from_dict,
+    group_to_dict,
+    member_from_dict,
+    member_to_dict,
+    update_from_dict,
+    view_to_dict,
+)
 from ..flows.store import FlowStore
-from ..p4rt.action_profile import (
+from ..model.table import (
     ActionProfileGroupSpec,
     ActionProfileGroupView,
     ActionProfileMemberSpec,
     ActionProfileMemberView,
     ActionProfileUpdate,
-    group_from_dict,
-    group_to_dict,
-    member_from_dict,
-    member_to_dict,
-)
-from ..p4rt.entry import (
     TableEntrySpec,
     TableUpdate,
-    entry_from_dict,
-    entry_to_dict,
-    update_from_dict,
-    view_to_dict,
 )
 from .journal import JournalStore, TransactionJournal
 from .protocol import ControlRequest, ControlResponse
@@ -131,7 +133,7 @@ class ControlService:
 
     def __init__(
         self,
-        controllers: Mapping[str, Any],
+        controllers: Mapping[str, ControlChannel],
         *,
         flows_path: str | Path | None,
         log_dir: str | Path | None,
@@ -139,19 +141,19 @@ class ControlService:
         """创建服务，但不启动 worker 线程。
 
         Args:
-            controllers: 交换机名到控制器的映射；控制器由控制面插件提供。
+            controllers: 交换机名到控制通道的映射；参数名为兼容旧 API 保留。
             flows_path: ``flows.json`` 路径；None 时写操作会被拒绝。
             log_dir: flows 与事务日志目录；None 时使用实现默认值。
 
         Side effects:
             读取现有 flows 与日志以判断是否需要恢复；不连接交换机。
         """
-        self._controllers = dict(controllers)
+        self._channels = dict(controllers)
         self._sessions: dict[str, SwitchSession] = {}
         self._store = FlowStore(flows_path, log_dir=log_dir)
         self._journal_store = JournalStore(log_dir)
         self._recovery = RecoveryManager(
-            self._controllers, self._store, self._journal_store
+            self._channels, self._store, self._journal_store
         )
         self._recovery_required = (
             self._store.recovery_required or self._journal_store.has_in_doubt()
@@ -202,15 +204,15 @@ class ControlService:
         """返回交换机会话，首次使用时创建。
 
         Raises:
-            ControlPlaneError: 交换机名为空、未知，或控制器不可用。
+            ControlPlaneError: 交换机名为空、未知，或通道不可用。
         """
         if not isinstance(switch, str) or not switch:
             raise ControlPlaneError("switch is required")
-        if switch not in self._controllers:
+        if switch not in self._channels:
             raise ControlPlaneError(f"unknown switch: {switch}")
         session = self._sessions.get(switch)
         if session is None:
-            session = SwitchSession(switch, self._controllers[switch])
+            session = SwitchSession(switch, self._channels[switch])
             self._sessions[switch] = session
         return session
 

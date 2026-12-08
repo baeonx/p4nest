@@ -12,6 +12,7 @@ from p4.v1 import p4runtime_pb2 as p4runtime
 from p4.v1 import p4runtime_pb2_grpc
 
 from ..errors import ControlPlaneError
+from ..model.runtime import ControlEndpoint
 from .action_profile import (
     ActionProfileGroupSpec,
     ActionProfileGroupView,
@@ -96,6 +97,16 @@ class Bmv2Controller:
     @property
     def connected(self) -> bool:
         return self._connected
+
+    @property
+    def endpoint(self) -> ControlEndpoint:
+        """返回该控制器绑定的控制端点。"""
+        return ControlEndpoint(
+            switch=self.name,
+            kind="p4runtime-grpc",
+            address=self.address,
+            device_id=self.device_id,
+        )
 
     @property
     def p4info(self) -> P4InfoHelper:
@@ -385,16 +396,59 @@ class Bmv2Controller:
             self._write_prepared_batch(prepared, rollback_on_error=False)
 
     def write_member(self, member: ActionProfileMemberSpec) -> None:
-        """插入一个 action profile member。
+        """插入或更新一个 action profile member。
 
-        对应 ``ControlChannel.write_member`` 的插入语义；后端不支持
-        upsert，重复 ID 由交换机拒绝。
+        对应 ``ControlChannel.write_member`` 的 upsert 语义：先读当前值，
+        已存在则 MODIFY，否则 INSERT。
         """
-        self.write_action_profile_member(member, p4runtime.Update.INSERT)
+        update_type = (
+            p4runtime.Update.MODIFY
+            if self._member_exists(member)
+            else p4runtime.Update.INSERT
+        )
+        self.write_action_profile_member(member, update_type)
+
+    def delete_member(self, member: ActionProfileMemberSpec) -> None:
+        """删除一个 action profile member。"""
+        self.write_action_profile_member(member, p4runtime.Update.DELETE)
 
     def write_group(self, group: ActionProfileGroupSpec) -> None:
-        """插入一个 action profile group。"""
-        self.write_action_profile_group(group, p4runtime.Update.INSERT)
+        """插入或更新一个 action profile group。
+
+        对应 ``ControlChannel.write_group`` 的 upsert 语义。
+        """
+        update_type = (
+            p4runtime.Update.MODIFY
+            if self._group_exists(group)
+            else p4runtime.Update.INSERT
+        )
+        self.write_action_profile_group(group, update_type)
+
+    def delete_group(self, group: ActionProfileGroupSpec) -> None:
+        """删除一个 action profile group。"""
+        self.write_action_profile_group(group, p4runtime.Update.DELETE)
+
+    def packet_out(
+        self,
+        payload: bytes,
+        metadata: Mapping[int, bytes] | None = None,
+    ) -> None:
+        """通过 packet-out 路径注入报文。"""
+        self.send_packet(payload, metadata=metadata)
+
+    def _member_exists(self, member: ActionProfileMemberSpec) -> bool:
+        """返回设备上是否已存在同 ID 的 member。"""
+        return any(
+            view.member_id == member.member_id
+            for view in self.read_action_profile_members(member.action_profile)
+        )
+
+    def _group_exists(self, group: ActionProfileGroupSpec) -> bool:
+        """返回设备上是否已存在同 ID 的 group。"""
+        return any(
+            view.group_id == group.group_id
+            for view in self.read_action_profile_groups(group.action_profile)
+        )
 
     def _write_action_profile_entity(self, entity: Any, update_type: int) -> None:
         self._require_connected()
@@ -517,6 +571,18 @@ class Bmv2Controller:
             ) from exc
         return list(views.values())
 
+    def read_members(
+        self, action_profile: str | None = None
+    ) -> list[ActionProfileMemberView]:
+        """读取 member；``ControlChannel.read_members`` 的兼容别名。"""
+        return self.read_action_profile_members(action_profile)
+
+    def read_groups(
+        self, action_profile: str | None = None
+    ) -> list[ActionProfileGroupView]:
+        """读取 group；``ControlChannel.read_groups`` 的兼容别名。"""
+        return self.read_action_profile_groups(action_profile)
+
     def send_packet(
         self,
         payload: bytes,
@@ -599,6 +665,10 @@ class Bmv2Controller:
                 f"{self._label()}: table read failed: {rpc_error_text(exc)}"
             ) from exc
         return views
+
+    def close(self) -> None:
+        """关闭传输；``ControlChannel.close`` 的兼容别名。"""
+        self.disconnect()
 
     def __enter__(self) -> "Bmv2Controller":
         self.connect()

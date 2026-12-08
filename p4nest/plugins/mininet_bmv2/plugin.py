@@ -27,7 +27,7 @@ from .dataplane import MininetDataPlane
 MANIFEST = PluginManifest(
     name="mininet-bmv2",
     version="0.12.0",
-    contract_version="1.0",
+    contract_version="1.1",
     switch_types=("bmv2",),
     capabilities=frozenset(
         {
@@ -38,6 +38,8 @@ MANIFEST = PluginManifest(
             "host_exec",
             "table_read",
             "table_write",
+            "action_profile",
+            "packet_out",
         }
     ),
     required_commands=("p4c-bm2-ss", "simple_switch_grpc"),

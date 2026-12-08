@@ -20,7 +20,7 @@ from typing import Any
 
 from ...contracts.compiler import PipelineArtifacts
 from ...contracts.diagnostics import Diagnostic
-from ...contracts.errors import ControlPlaneError, UnsupportedOperation
+from ...contracts.errors import ControlPlaneError
 from ...model.runtime import ControlEndpoint
 from ...model.table import (
     ActionProfileGroupSpec,
@@ -46,7 +46,7 @@ class Bmv2Channel:
 
     Invariants:
         - ``close`` 幂等。
-        - 未声明能力的方法抛 :class:`UnsupportedOperation`，不静默成功。
+        - 所有契约方法都委托给底层控制器，不吞掉后端错误。
     """
 
     def __init__(
@@ -112,28 +112,36 @@ class Bmv2Channel:
         return self._require_controller().read(table)
 
     def write_member(self, member: ActionProfileMemberSpec) -> None:
-        """插入或更新 member；BMv2 端口暂不支持 upsert。"""
-        raise UnsupportedOperation("bmv2 channel does not implement member upsert")
+        """插入或更新 member；由 legacy 控制器做 upsert。"""
+        self._require_controller().write_member(member)
+
+    def delete_member(self, member: ActionProfileMemberSpec) -> None:
+        """删除 member。"""
+        self._require_controller().delete_member(member)
 
     def write_group(self, group: ActionProfileGroupSpec) -> None:
-        """插入或更新 group；BMv2 端口暂不支持 upsert。"""
-        raise UnsupportedOperation("bmv2 channel does not implement group upsert")
+        """插入或更新 group；由 legacy 控制器做 upsert。"""
+        self._require_controller().write_group(group)
+
+    def delete_group(self, group: ActionProfileGroupSpec) -> None:
+        """删除 group。"""
+        self._require_controller().delete_group(group)
 
     def read_members(
         self, action_profile: str | None = None
     ) -> list[ActionProfileMemberView]:
-        """读取 member；未声明 ``action_profile`` 能力。"""
-        raise UnsupportedOperation("bmv2 channel does not expose action profiles")
+        """读取 member。"""
+        return self._require_controller().read_action_profile_members(action_profile)
 
     def read_groups(
         self, action_profile: str | None = None
     ) -> list[ActionProfileGroupView]:
-        """读取 group；未声明 ``action_profile`` 能力。"""
-        raise UnsupportedOperation("bmv2 channel does not expose action profiles")
+        """读取 group。"""
+        return self._require_controller().read_action_profile_groups(action_profile)
 
     def packet_out(self, payload: bytes, metadata: Mapping[str, Any]) -> None:
-        """注入报文；未声明 ``packet_out`` 能力。"""
-        raise UnsupportedOperation("bmv2 channel does not expose packet_out")
+        """通过 packet-out 路径注入报文。"""
+        self._require_controller().packet_out(payload, metadata)
 
     def _require_controller(self) -> Any:
         """按需创建控制器；不连接。"""

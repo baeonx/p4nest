@@ -5,9 +5,14 @@ from __future__ import annotations
 import pytest
 
 from p4nest.contracts.compiler import PipelineArtifacts
-from p4nest.contracts.errors import ControlPlaneError, UnsupportedOperation
+from p4nest.contracts.errors import ControlPlaneError
 from p4nest.model.runtime import ControlEndpoint
-from p4nest.model.table import ActionProfileMemberSpec, TableEntrySpec, TableUpdate
+from p4nest.model.table import (
+    ActionProfileGroupSpec,
+    ActionProfileMemberSpec,
+    TableEntrySpec,
+    TableUpdate,
+)
 from p4nest.plugins.mininet_bmv2.controlplane import Bmv2Channel, Bmv2ControlPlane
 
 
@@ -45,6 +50,29 @@ class FakeController:
     def read(self, table=None):
         self.calls.append(("read", table))
         return []
+
+    def write_member(self, member) -> None:
+        self.calls.append(("write_member", member))
+
+    def delete_member(self, member) -> None:
+        self.calls.append(("delete_member", member))
+
+    def write_group(self, group) -> None:
+        self.calls.append(("write_group", group))
+
+    def delete_group(self, group) -> None:
+        self.calls.append(("delete_group", group))
+
+    def read_action_profile_members(self, action_profile=None):
+        self.calls.append(("read_members", action_profile))
+        return []
+
+    def read_action_profile_groups(self, action_profile=None):
+        self.calls.append(("read_groups", action_profile))
+        return []
+
+    def packet_out(self, payload, metadata=None) -> None:
+        self.calls.append(("packet_out", payload, metadata))
 
 
 def endpoint() -> ControlEndpoint:
@@ -141,7 +169,16 @@ def test_channel_delegates_table_operations(tmp_path):
     ]
 
 
-def test_channel_rejects_member_upsert(tmp_path):
+def test_channel_matches_control_channel_protocol(tmp_path):
+    from p4nest.contracts.controlplane import ControlChannel
+
+    controllers = []
+    channel = make_channel(tmp_path, controllers)
+
+    assert isinstance(channel, ControlChannel)
+
+
+def test_channel_delegates_action_profile_operations(tmp_path):
     controllers = []
     channel = make_channel(tmp_path, controllers)
     member = ActionProfileMemberSpec(
@@ -149,9 +186,36 @@ def test_channel_rejects_member_upsert(tmp_path):
         member_id=1,
         action="forward",
     )
+    group = ActionProfileGroupSpec(
+        action_profile="ecmp",
+        group_id=10,
+        members=(),
+    )
 
-    with pytest.raises(UnsupportedOperation, match="member upsert"):
-        channel.write_member(member)
+    channel.write_member(member)
+    channel.delete_member(member)
+    channel.write_group(group)
+    channel.delete_group(group)
+    channel.read_members("ecmp")
+    channel.read_groups("ecmp")
+
+    assert controllers[0].calls == [
+        ("write_member", member),
+        ("delete_member", member),
+        ("write_group", group),
+        ("delete_group", group),
+        ("read_members", "ecmp"),
+        ("read_groups", "ecmp"),
+    ]
+
+
+def test_channel_delegates_packet_out(tmp_path):
+    controllers = []
+    channel = make_channel(tmp_path, controllers)
+
+    channel.packet_out(b"\x01\x02", {1: b"\x03"})
+
+    assert controllers[0].calls == [("packet_out", b"\x01\x02", {1: b"\x03"})]
 
 
 def test_controlplane_open_builds_request_dump_from_log_dir(tmp_path):
