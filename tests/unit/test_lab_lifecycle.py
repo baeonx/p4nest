@@ -149,7 +149,7 @@ def prepare(monkeypatch, tmp_path):
     monkeypatch.setattr("p4nest.session.BuildManager", FakeBuildManager)
     monkeypatch.setattr("p4nest.build.BuildManager", FakeBuildManager)
     monkeypatch.setattr(
-        "p4nest.network.build_network", lambda plan, **kwargs: network
+        "p4nest.plugins.mininet_bmv2.builder.build_network", lambda plan, **kwargs: network
     )
     monkeypatch.setattr(
         "p4nest.control.server.default_socket_path",
@@ -243,7 +243,7 @@ def test_up_translates_contract_dataplane_error(monkeypatch, tmp_path):
     def failing(plan, **kwargs):
         raise ContractDataPlaneError("data plane exploded")
 
-    monkeypatch.setattr("p4nest.network.build_network", failing)
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.builder.build_network", failing)
 
     with pytest.raises(NetworkError, match="data plane exploded"):
         lab.up(start_control=False)

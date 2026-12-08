@@ -79,7 +79,7 @@ class MininetDataPlane:
     Args:
         network_factory: 可选的网络工厂，签名为
             ``(plan, *, flows_path, control_socket)``；缺省使用
-            :func:`p4nest.network.build_network`。
+            :func:`plugins.mininet_bmv2.builder.build_network`。
 
     Invariants:
         - ``check`` 不启动任何进程。
@@ -126,8 +126,8 @@ def _default_network_factory(
     flows_path: Path | None,
     control_socket: Path | None,
 ) -> Any:
-    """延迟导入并调用 ``build_network``。"""
-    from ...network import build_network
+    """延迟导入并调用插件内的 ``build_network``。"""
+    from .builder import build_network
 
     return build_network(
         plan,

@@ -141,3 +141,28 @@ def test_dataplane_start_uses_control_socket_option(tmp_path):
     MininetDataPlane(factory).start(request)
 
     assert seen["control_socket"] == socket
+
+
+def test_default_factory_uses_the_plugin_builder(monkeypatch, tmp_path):
+    network = FakeNetwork()
+    seen = {}
+
+    def factory(plan, *, flows_path, control_socket):
+        seen["plan"] = plan
+        seen["flows_path"] = flows_path
+        seen["control_socket"] = control_socket
+        return network
+
+    monkeypatch.setattr(
+        "p4nest.plugins.mininet_bmv2.builder.build_network", factory
+    )
+    plan = object()
+    request = make_request(tmp_path, plan=plan)
+
+    handle = MininetDataPlane().start(request)
+
+    assert seen["plan"] is plan
+    assert seen["flows_path"] is None
+    assert seen["control_socket"] is None
+    assert handle.network is network
+    assert network.calls == ["start"]
