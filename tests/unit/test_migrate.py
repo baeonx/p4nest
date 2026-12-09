@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from p4nest.migrate import migrate_runtime
+from p4nest.migrate import MigrationReport, migrate_runtime
 from p4nest.model.errors import FlowError
 
 
@@ -81,3 +81,36 @@ def test_migrate_runtime_reports_missing_entry_fields(tmp_path):
 
     with pytest.raises(FlowError, match="missing table name"):
         migrate_runtime(topology, workdir=tmp_path)
+
+
+def test_migrate_runtime_resolves_relative_output_under_workdir(tmp_path):
+    topology = write_topology(
+        tmp_path,
+        runtime={"table_entries": [{"table": "t", "action": "a"}]},
+    )
+
+    report = migrate_runtime(
+        topology,
+        workdir=tmp_path,
+        output="custom/flows.json",
+    )
+
+    assert report.output == (tmp_path / "custom" / "flows.json").resolve()
+    assert report.output.is_file()
+
+
+def test_migration_report_summary_lists_counts_references_and_warnings(tmp_path):
+    report = MigrationReport(
+        output=tmp_path / "flows.json",
+        entries=2,
+        switches=("s1", "s2"),
+        references=("s1: target=bmv2",),
+        warnings=("s2: clone_session_entries is not migrated",),
+    )
+
+    assert report.summary().splitlines() == [
+        f"flows: {tmp_path / 'flows.json'}",
+        "switches: 2 entries: 2",
+        "reference: s1: target=bmv2",
+        "warning: s2: clone_session_entries is not migrated",
+    ]

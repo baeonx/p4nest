@@ -45,7 +45,7 @@ p4nest/
 │   └── fake/           dependency-free environment for tests
 ├── shell/
 │   └── lab.py      Lab facade over the kernel
-└── migrate.py      legacy runtime.json → flows.json migration tool
+└── migrate/        legacy runtime.json → flows.json migration tool
 ```
 
 Core packages do not import Mininet, gRPC or P4Runtime. Those live behind the
