@@ -1,11 +1,12 @@
-"""mininet-bmv2 的 P4Runtime 编解码与 DTO 映射。
+"""mininet-bmv2 的 P4Runtime 表项编解码与 DTO 映射。
 
 Responsibilities:
-    - 编码表项、动作、member/group 与匹配字段。
-    - 解码 P4Runtime 返回的 match 和 action 数据。
+    - 编码表项、动作与 action profile member/group。
+    - 解码 P4Runtime 返回的表项与 action profile。
     - 把 DTO 与 flows.records 的字典表示互相转换。
 
 Boundaries:
+    - 标量值编解码位于 ``codec``，匹配字段编解码位于 ``match``。
     - 只处理 protobuf 与 ``model.table`` DTO。
     - 不建立连接、不发送 RPC；传输属于 ``controller``。
     - 模块导入依赖 protobuf，仅由插件路径使用。
@@ -16,8 +17,6 @@ Thread safety:
 
 from __future__ import annotations
 
-import ipaddress
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -47,167 +46,18 @@ from ...model.table import (
     TableEntryView,
     TableUpdate,
 )
+from .codec import (
+    decode_value,
+    encode_int,
+    encode_value,
+    parse_lpm,
+    parse_optional,
+    parse_range,
+    parse_ternary,
+    parse_valid,
+)
+from .match import build_match_field, match_type_name, read_match_fields
 from .p4info import P4InfoHelper
-
-_MAC_RE = re.compile(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
-
-
-def _byte_width(bitwidth: int) -> int:
-    if not isinstance(bitwidth, int) or isinstance(bitwidth, bool) or bitwidth <= 0:
-        raise ControlPlaneError(f"invalid bitwidth: {bitwidth!r}")
-    return (bitwidth + 7) // 8
-
-
-def _fit_bytes(data: bytes, bitwidth: int) -> bytes:
-    width = _byte_width(bitwidth)
-    if len(data) > width:
-        raise ControlPlaneError(
-            f"value uses {len(data)} bytes, but bitwidth {bitwidth} needs at most {width}"
-        )
-    return data.rjust(width, b"\x00")
-
-
-def _encode_text(text: str, bitwidth: int) -> bytes:
-    value = text.strip()
-    if not value:
-        raise ControlPlaneError("value must not be empty")
-    try:
-        if _MAC_RE.match(value):
-            raw = bytes.fromhex(value.replace(":", ""))
-        elif ":" in value:
-            raw = ipaddress.IPv6Address(value).packed
-        elif "." in value:
-            raw = ipaddress.IPv4Address(value).packed
-        else:
-            number = int(value, 0)
-            raw = encode_int(number, bitwidth)
-    except (ValueError, ipaddress.AddressValueError) as exc:
-        raise ControlPlaneError(f"cannot encode value {text!r}: {exc}") from exc
-    return _fit_bytes(raw, bitwidth)
-
-
-def encode_int(value: int, bitwidth: int) -> bytes:
-    width = _byte_width(bitwidth)
-    if isinstance(value, bool):
-        value = int(value)
-    if not isinstance(value, int):
-        raise ControlPlaneError(f"expected integer, got {type(value).__name__}")
-    if value < 0:
-        value += 1 << bitwidth
-    if value < 0 or value >= (1 << bitwidth):
-        raise ControlPlaneError(f"value {value} does not fit in bitwidth {bitwidth}")
-    return value.to_bytes(width, "big")
-
-
-def encode_value(value: Any, bitwidth: int) -> bytes:
-    if isinstance(value, (bytes, bytearray)):
-        return _fit_bytes(bytes(value), bitwidth)
-    if isinstance(value, str):
-        return _encode_text(value, bitwidth)
-    if isinstance(value, int):
-        return encode_int(value, bitwidth)
-    raise ControlPlaneError(
-        f"cannot encode value of type {type(value).__name__} for bitwidth {bitwidth}"
-    )
-
-
-def decode_value(data: bytes, bitwidth: int) -> int:
-    if not isinstance(data, (bytes, bytearray)):
-        raise ControlPlaneError(
-            f"expected bytes for decode, got {type(data).__name__}"
-        )
-    width = _byte_width(bitwidth)
-    raw = bytes(data)
-    if len(raw) > width:
-        raise ControlPlaneError(
-            f"decoded value uses {len(raw)} bytes, but bitwidth {bitwidth} needs at most {width}"
-        )
-    return int.from_bytes(raw, "big")
-
-
-def _pair(value: Any, label: str) -> tuple[Any, Any]:
-    if not isinstance(value, (list, tuple)) or len(value) != 2:
-        raise ControlPlaneError(f"{label} value must be a two-item list or tuple")
-    return value[0], value[1]
-
-
-def parse_lpm(value: Any, bitwidth: int) -> tuple[bytes, int]:
-    if isinstance(value, str) and "/" in value:
-        try:
-            interface = ipaddress.ip_interface(value)
-        except ValueError as exc:
-            raise ControlPlaneError(f"invalid LPM value {value!r}: {exc}") from exc
-        prefix = interface.network.prefixlen
-        return encode_value(str(interface.ip), bitwidth), prefix
-    address, prefix = _pair(value, "LPM")
-    if isinstance(prefix, bool) or not isinstance(prefix, int):
-        raise ControlPlaneError(f"LPM prefix must be an integer, got {prefix!r}")
-    if prefix < 0 or prefix > bitwidth:
-        raise ControlPlaneError(f"LPM prefix {prefix} is outside 0..{bitwidth}")
-    return encode_value(address, bitwidth), prefix
-
-
-def parse_ternary(value: Any, bitwidth: int) -> tuple[bytes, bytes]:
-    base, mask = _pair(value, "ternary")
-    return encode_value(base, bitwidth), encode_value(mask, bitwidth)
-
-
-def parse_range(value: Any, bitwidth: int) -> tuple[bytes, bytes]:
-    low, high = _pair(value, "range")
-    return encode_value(low, bitwidth), encode_value(high, bitwidth)
-
-
-def parse_optional(value: Any, bitwidth: int) -> bytes:
-    if value is None:
-        return b""
-    return encode_value(value, bitwidth)
-
-
-def parse_valid(value: Any) -> bytes:
-    if isinstance(value, bool):
-        return b"\x01" if value else b"\x00"
-    raise ControlPlaneError(f"valid match value must be bool, got {value!r}")
-
-def _match_type_name(field: p4info_pb2.MatchField) -> str:
-    which = field.WhichOneof("match")
-    if which == "match_type":
-        return p4info_pb2.MatchField.MatchType.Name(field.match_type)
-    if which == "other_match_type":
-        return field.other_match_type.upper()
-    return "UNSPECIFIED"
-
-
-def _build_match_field(
-    field: p4info_pb2.MatchField, value: Any
-) -> p4runtime_pb2.FieldMatch | None:
-    match = p4runtime_pb2.FieldMatch(field_id=field.id)
-    match_type = _match_type_name(field)
-
-    if match_type == "EXACT":
-        match.exact.value = encode_value(value, field.bitwidth)
-    elif match_type == "LPM":
-        raw, prefix = parse_lpm(value, field.bitwidth)
-        match.lpm.value = raw
-        match.lpm.prefix_len = prefix
-    elif match_type == "TERNARY":
-        raw, mask = parse_ternary(value, field.bitwidth)
-        match.ternary.value = raw
-        match.ternary.mask = mask
-    elif match_type == "RANGE":
-        low, high = parse_range(value, field.bitwidth)
-        match.range.low = low
-        match.range.high = high
-    elif match_type == "OPTIONAL":
-        if value is None:
-            return None
-        match.optional.value = parse_optional(value, field.bitwidth)
-    elif match_type == "VALID":
-        match.exact.value = parse_valid(value)
-    else:
-        raise ControlPlaneError(
-            f"unsupported match type {match_type!r} for field {field.name}"
-        )
-    return match
 
 
 def build_action(
@@ -245,6 +95,22 @@ def build_table_entry(
     *,
     for_delete: bool = False,
 ) -> p4runtime_pb2.TableEntry:
+    """把一条表项 spec 编码成 P4Runtime ``TableEntry``。
+
+    Args:
+        spec: 待写入的表项。
+        p4info: P4Info 查询器。
+        for_delete: 为 ``True`` 时只编码定位字段，不要求动作。
+
+    Returns:
+        可直接用于写请求的 ``TableEntry``。
+
+    Raises:
+        ControlPlaneError: 表名、匹配字段、动作或优先级不合法。
+
+    Side effects:
+        无；返回新的 protobuf 消息。
+    """
     if not isinstance(spec.table, str) or not spec.table:
         raise ControlPlaneError("table name must not be empty")
     table = p4info.table(spec.table)
@@ -274,17 +140,17 @@ def build_table_entry(
                 f"table {spec.table}: unknown match fields {sorted(unknown)}"
             )
         for field in table.match_fields:
-            if field.name not in provided and _match_type_name(field) != "OPTIONAL":
+            if field.name not in provided and match_type_name(field) != "OPTIONAL":
                 raise ControlPlaneError(
                     f"table {spec.table}: missing match field {field.name}"
                 )
         for name, value in spec.match.items():
-            match = _build_match_field(fields[name], value)
+            match = build_match_field(fields[name], value)
             if match is not None:
                 entry.match.append(match)
 
         needs_priority = any(
-            _match_type_name(field) in ("TERNARY", "RANGE")
+            match_type_name(field) in ("TERNARY", "RANGE")
             for field in table.match_fields
         )
         if needs_priority:
@@ -342,39 +208,20 @@ def view_from_table_entry(
     entry: p4runtime_pb2.TableEntry,
     p4info: P4InfoHelper,
 ) -> TableEntryView:
+    """把 P4Runtime ``TableEntry`` 解码成 ``TableEntryView``。
+
+    Args:
+        entry: P4Runtime 返回的表项。
+        p4info: P4Info 查询器。
+
+    Returns:
+        表名、匹配值、动作与 action profile 引用的视图。
+
+    Raises:
+        ControlPlaneError: 表或字段不在 P4Info 中。
+    """
     table = p4info.table_by_id(entry.table_id)
-    match_values: dict[str, Any] = {}
-    for field_match in entry.match:
-        field = p4info.match_field_by_id(entry.table_id, field_match.field_id)
-        which = field_match.WhichOneof("field_match_type")
-        if which == "exact":
-            value: Any = decode_value(field_match.exact.value, field.bitwidth)
-        elif which == "lpm":
-            value = (
-                decode_value(field_match.lpm.value, field.bitwidth),
-                field_match.lpm.prefix_len,
-            )
-        elif which == "ternary":
-            value = (
-                decode_value(field_match.ternary.value, field.bitwidth),
-                decode_value(field_match.ternary.mask, field.bitwidth),
-            )
-        elif which == "range":
-            value = (
-                decode_value(field_match.range.low, field.bitwidth),
-                decode_value(field_match.range.high, field.bitwidth),
-            )
-        elif which == "optional":
-            value = (
-                None
-                if not field_match.optional.value
-                else decode_value(field_match.optional.value, field.bitwidth)
-            )
-        elif which == "other":
-            value = bytes(field_match.other.value)
-        else:
-            value = None
-        match_values[field.name] = value
+    match_values = read_match_fields(entry, entry.table_id, p4info)
 
     action_name = ""
     params: dict[str, Any] = {}
@@ -407,37 +254,6 @@ def view_from_table_entry(
         action_profile_member_id=member_id,
         action_profile_group_id=group_id,
     )
-
-
-__all__ = [
-    "ActionProfileGroupSpec",
-    "ActionProfileGroupView",
-    "ActionProfileMemberSpec",
-    "ActionProfileMemberView",
-    "ActionProfileUpdate",
-    "GroupMember",
-    "TableEntrySpec",
-    "TableEntryView",
-    "TableUpdate",
-    "build_action",
-    "build_action_profile_group",
-    "build_action_profile_member",
-    "build_table_entry",
-    "entry_from_dict",
-    "entry_to_dict",
-    "group_from_dict",
-    "group_to_dict",
-    "member_from_dict",
-    "member_to_dict",
-    "update_from_dict",
-    "update_to_dict",
-    "view_from_action_profile_group",
-    "view_from_action_profile_member",
-    "view_from_table_entry",
-    "view_to_dict",
-]
-
-
 def build_action_profile_member(
     member: ActionProfileMemberSpec, p4info: P4InfoHelper
 ) -> p4runtime_pb2.ActionProfileMember:
@@ -500,3 +316,40 @@ def view_from_action_profile_group(
         ),
         max_size=message.max_size or None,
     )
+
+
+__all__ = [
+    "ActionProfileGroupSpec",
+    "ActionProfileGroupView",
+    "ActionProfileMemberSpec",
+    "ActionProfileMemberView",
+    "ActionProfileUpdate",
+    "GroupMember",
+    "TableEntrySpec",
+    "TableEntryView",
+    "TableUpdate",
+    "build_action",
+    "build_action_profile_group",
+    "build_action_profile_member",
+    "build_table_entry",
+    "decode_value",
+    "encode_int",
+    "encode_value",
+    "entry_from_dict",
+    "entry_to_dict",
+    "group_from_dict",
+    "group_to_dict",
+    "member_from_dict",
+    "member_to_dict",
+    "parse_lpm",
+    "parse_optional",
+    "parse_range",
+    "parse_ternary",
+    "parse_valid",
+    "update_from_dict",
+    "update_to_dict",
+    "view_from_action_profile_group",
+    "view_from_action_profile_member",
+    "view_from_table_entry",
+    "view_to_dict",
+]

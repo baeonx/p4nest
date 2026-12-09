@@ -41,7 +41,7 @@ p4nest/
 ├── traffic/        packet construction, parsing and capture orchestration
 ├── plugins/
 │   ├── mininet_bmv2/   Mininet + BMv2 environment (compiler, dataplane,
-│   │                   controlplane, probe, entries, p4info)
+│   │                   controlplane, probe, entries, codec, match, p4info)
 │   └── fake/           dependency-free environment for tests
 ├── shell/
 │   └── lab.py      Lab facade over the kernel
