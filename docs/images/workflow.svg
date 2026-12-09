@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" aria-labelledby="title desc">
+  <title id="title">p4nest 实验生命周期</title>
+  <desc id="desc">从 topology.json、P4 源文件和 flows.json 出发，经过校验、计划、编译、启动、连接、安装、下发和运行时控制，最终产出 run.json、日志、pcap 与事务 journal。</desc>
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="0.5" stop-color="#f1f5f9"/>
+      <stop offset="1" stop-color="#ecfeff"/>
+    </linearGradient>
+    <linearGradient id="titleGrad2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="0.55" stop-color="#0e7490"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <pattern id="dots2" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.2" fill="#cbd5e1" opacity="0.5"/>
+    </pattern>
+    <filter id="shadow2" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="7" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+    <filter id="soft2" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrowLoop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b"/>
+    </marker>
+    <style>
+      .title2 { font: 800 34px/1.2 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: url(#titleGrad2); }
+      .subtitle2 { font: 500 16px/1.4 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #64748b; letter-spacing: 0.02em; }
+      .label2 { font: 700 13px/1 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #64748b; letter-spacing: 0.08em; }
+      .stepTitle { font: 700 15px/1.3 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #0f172a; }
+      .stepBody { font: 400 12px/1.45 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #64748b; }
+      .num { font: 700 12px/1 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #ffffff; }
+      .outTitle { font: 700 14px/1.3 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #0f172a; }
+      .outBody { font: 400 12px/1.45 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #64748b; }
+      .loop { font: 600 11px/1.4 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #b45309; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="700" fill="url(#bg2)"/>
+  <rect width="1200" height="700" fill="url(#dots2)"/>
+
+  <text x="64" y="62" class="title2">从声明式拓扑到可编程网络</text>
+  <text x="64" y="92" class="subtitle2">一次 p4nest 实验的生命周期：输入、编排、运行与可观测输出</text>
+
+  <!-- inputs -->
+  <g>
+    <rect x="48" y="120" width="1104" height="96" rx="20" fill="#0ea5e9" opacity="0.05"/>
+    <rect x="48" y="120" width="1104" height="96" rx="20" fill="none" stroke="#0ea5e9" opacity="0.16"/>
+    <text x="72" y="146" class="label2">输入</text>
+
+    <g filter="url(#soft2)">
+      <rect x="72" y="158" width="332" height="42" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="72" y="158" width="4" height="42" rx="2" fill="#0ea5e9"/>
+      <text x="92" y="184" class="outTitle">topology.json</text>
+      <text x="206" y="184" class="outBody">主机、交换机、链路</text>
+    </g>
+    <g filter="url(#soft2)">
+      <rect x="426" y="158" width="332" height="42" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="426" y="158" width="4" height="42" rx="2" fill="#10b981"/>
+      <text x="446" y="184" class="outTitle">*.p4</text>
+      <text x="494" y="184" class="outBody">P4 pipeline 与 P4Info</text>
+    </g>
+    <g filter="url(#soft2)">
+      <rect x="780" y="158" width="340" height="42" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="780" y="158" width="4" height="42" rx="2" fill="#8b5cf6"/>
+      <text x="800" y="184" class="outTitle">flows.json</text>
+      <text x="892" y="184" class="outBody">初始表项与 action profile</text>
+    </g>
+  </g>
+  <line x1="600" y1="216" x2="600" y2="244" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow2)"/>
+
+  <!-- pipeline -->
+  <g>
+    <text x="64" y="244" class="label2">实验生命周期</text>
+
+    <!-- step 1 -->
+    <g filter="url(#shadow2)">
+      <rect x="58" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="58" y="258" width="144" height="5" rx="2.5" fill="#0ea5e9"/>
+      <circle cx="82" cy="288" r="14" fill="#0ea5e9"/>
+      <text x="82" y="293" text-anchor="middle" class="num">1</text>
+      <text x="104" y="292" class="stepTitle">校验拓扑</text>
+      <text x="78" y="320" class="stepBody">schema、引用</text>
+      <text x="78" y="340" class="stepBody">链路与端口</text>
+      <text x="78" y="360" class="stepBody">一次性报告问题</text>
+    </g>
+
+    <!-- step 2 -->
+    <g filter="url(#shadow2)">
+      <rect x="216" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="216" y="258" width="144" height="5" rx="2.5" fill="#6366f1"/>
+      <circle cx="240" cy="288" r="14" fill="#6366f1"/>
+      <text x="240" y="293" text-anchor="middle" class="num">2</text>
+      <text x="262" y="292" class="stepTitle">生成计划</text>
+      <text x="236" y="320" class="stepBody">交换机分组</text>
+      <text x="236" y="340" class="stepBody">程序去重</text>
+      <text x="236" y="360" class="stepBody">build/logs/pcaps</text>
+    </g>
+
+    <!-- step 3 -->
+    <g filter="url(#shadow2)">
+      <rect x="374" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="374" y="258" width="144" height="5" rx="2.5" fill="#10b981"/>
+      <circle cx="398" cy="288" r="14" fill="#10b981"/>
+      <text x="398" y="293" text-anchor="middle" class="num">3</text>
+      <text x="420" y="292" class="stepTitle">编译 P4</text>
+      <text x="394" y="320" class="stepBody">p4c-bm2-ss</text>
+      <text x="394" y="340" class="stepBody">BMv2 JSON</text>
+      <text x="394" y="360" class="stepBody">P4Info</text>
+    </g>
+
+    <!-- step 4 -->
+    <g filter="url(#shadow2)">
+      <rect x="532" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="532" y="258" width="144" height="5" rx="2.5" fill="#f43f5e"/>
+      <circle cx="556" cy="288" r="14" fill="#f43f5e"/>
+      <text x="556" y="293" text-anchor="middle" class="num">4</text>
+      <text x="578" y="292" class="stepTitle">启动网络</text>
+      <text x="552" y="320" class="stepBody">Mininet</text>
+      <text x="552" y="340" class="stepBody">simple_switch_grpc</text>
+      <text x="552" y="360" class="stepBody">端口与链路</text>
+    </g>
+
+    <!-- step 5 -->
+    <g filter="url(#shadow2)">
+      <rect x="690" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="690" y="258" width="144" height="5" rx="2.5" fill="#06b6d4"/>
+      <circle cx="714" cy="288" r="14" fill="#06b6d4"/>
+      <text x="714" y="293" text-anchor="middle" class="num">5</text>
+      <text x="736" y="292" class="stepTitle">连接控制面</text>
+      <text x="710" y="320" class="stepBody">P4Runtime gRPC</text>
+      <text x="710" y="340" class="stepBody">等待 switch ready</text>
+      <text x="710" y="360" class="stepBody">绑定 device_id</text>
+    </g>
+
+    <!-- step 6 -->
+    <g filter="url(#shadow2)">
+      <rect x="848" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="848" y="258" width="144" height="5" rx="2.5" fill="#8b5cf6"/>
+      <circle cx="872" cy="288" r="14" fill="#8b5cf6"/>
+      <text x="872" y="293" text-anchor="middle" class="num">6</text>
+      <text x="894" y="292" class="stepTitle">安装 + 下发</text>
+      <text x="868" y="320" class="stepBody">SetForwarding</text>
+      <text x="868" y="340" class="stepBody">PipelineConfig</text>
+      <text x="868" y="360" class="stepBody">表项 / member / group</text>
+    </g>
+
+    <!-- step 7 -->
+    <g filter="url(#shadow2)">
+      <rect x="1006" y="258" width="144" height="126" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="1006" y="258" width="144" height="5" rx="2.5" fill="#f59e0b"/>
+      <circle cx="1030" cy="288" r="14" fill="#f59e0b"/>
+      <text x="1030" y="293" text-anchor="middle" class="num">7</text>
+      <text x="1052" y="292" class="stepTitle">运行时控制</text>
+      <text x="1026" y="320" class="stepBody">read / write</text>
+      <text x="1026" y="340" class="stepBody">packet-out</text>
+      <text x="1026" y="360" class="stepBody">journal / recover</text>
+    </g>
+
+    <!-- arrows -->
+    <line x1="202" y1="321" x2="214" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="360" y1="321" x2="372" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="518" y1="321" x2="530" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="676" y1="321" x2="688" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="834" y1="321" x2="846" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+    <line x1="992" y1="321" x2="1004" y2="321" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow2)"/>
+  </g>
+
+  <!-- control loop -->
+  <path d="M 1078 384 L 1078 406 L 920 406 L 920 386" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrowLoop)"/>
+  <rect x="936" y="394" width="128" height="24" rx="12" fill="#fffbeb"/>
+  <text x="1000" y="410" text-anchor="middle" class="loop">增量更新 / 事务恢复</text>
+
+  <!-- outputs -->
+  <g>
+    <rect x="48" y="440" width="1104" height="160" rx="20" fill="#10b981" opacity="0.05"/>
+    <rect x="48" y="440" width="1104" height="160" rx="20" fill="none" stroke="#10b981" opacity="0.16"/>
+    <text x="72" y="466" class="label2">可观测输出</text>
+
+    <g filter="url(#soft2)">
+      <rect x="72" y="482" width="246" height="96" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="72" y="482" width="246" height="4" rx="2" fill="#0f172a"/>
+      <text x="94" y="508" class="outTitle">run.json</text>
+      <text x="94" y="530" class="outBody">状态、交换机端点</text>
+      <text x="94" y="550" class="outBody">控制 socket、flows 路径</text>
+      <text x="94" y="570" class="outBody">原子写入，可被 CLI 读取</text>
+    </g>
+
+    <g filter="url(#soft2)">
+      <rect x="338" y="482" width="246" height="96" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="338" y="482" width="246" height="4" rx="2" fill="#0ea5e9"/>
+      <text x="360" y="508" class="outTitle">logs/</text>
+      <text x="360" y="530" class="outBody">交换机与实验日志</text>
+      <text x="360" y="550" class="outBody">p4.log、run.json</text>
+      <text x="360" y="570" class="outBody">控制服务 lock 文件</text>
+    </g>
+
+    <g filter="url(#soft2)">
+      <rect x="604" y="482" width="246" height="96" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="604" y="482" width="246" height="4" rx="2" fill="#f43f5e"/>
+      <text x="626" y="508" class="outTitle">pcaps/</text>
+      <text x="626" y="530" class="outBody">探针抓包输出</text>
+      <text x="626" y="550" class="outBody">按交换机与链路组织</text>
+      <text x="626" y="570" class="outBody">用于后续报文分析</text>
+    </g>
+
+    <g filter="url(#soft2)">
+      <rect x="870" y="482" width="246" height="96" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+      <rect x="870" y="482" width="246" height="4" rx="2" fill="#f59e0b"/>
+      <text x="892" y="508" class="outTitle">journal</text>
+      <text x="892" y="530" class="outBody">事务级写入记录</text>
+      <text x="892" y="550" class="outBody">IN_DOUBT 恢复</text>
+      <text x="892" y="570" class="outBody">switch journal / recover</text>
+    </g>
+  </g>
+
+  <text x="64" y="646" class="stepBody">失败路径：构建或启动失败时统一回滚；控制写失败时保留 journal，供 <tspan style="fill:#b45309;font-weight:600">switch recover</tspan> 恢复。</text>
+</svg>
