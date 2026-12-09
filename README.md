@@ -46,16 +46,25 @@ p4nest 的核心是 **微内核 + 插件化**：
 
 ## 安装
 
+需要 Python 3.10+。推荐使用虚拟环境，已有 Python 环境可跳过创建和激活虚拟环境这两步。
+
 ```bash
 git clone https://github.com/baeonx/p4nest.git
 cd p4nest
 
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+
+# 普通使用
+pip install -e .
+
+# 需要运行测试时，改用
+# pip install -e ".[dev]"
 
 p4nest --help
 ```
+
+`.[dev]` 表示安装当前项目，并额外安装 `pyproject.toml` 中 `dev` 组的测试依赖（`pytest`、`pytest-cov`）；普通使用只需 `pip install -e .`。如果系统没有 `venv`，Debian/Ubuntu 可先安装 `python3-venv`，或直接使用已有的 Python 环境。
 
 真实实验需要 Linux、Mininet、`simple_switch_grpc`、`p4c-bm2-ss`、`tcpdump`、`tc` 和 root；只跑单元测试或 `fake` 插件不需要这些依赖。
 
