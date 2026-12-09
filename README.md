@@ -8,9 +8,9 @@ tables at runtime through one CLI or Python API.
 
 ## Status
 
-Early development. The current code targets BMv2 + Mininet only. Tofino and
-other backends are planned behind the same topology, flow, and control
-interfaces.
+Early development (`0.13`). The current code targets BMv2 + Mininet only.
+Tofino and other backends are planned behind the same topology, flow, and
+control interfaces.
 
 ## Requirements
 
@@ -30,22 +30,46 @@ pip install -e .
 ## Layout
 
 ```text
-p4nest/p4rt/      P4Runtime adapter
-p4nest/flows/     flows.json model and persistence
-p4nest/control/   runtime control server / client
-p4nest/network/   Mininet and BMv2 lifecycle
-p4nest/traffic/   test packet construction and capture
+p4nest/
+├── cli/            command line parser, dispatch and commands
+├── contracts/      stable protocols, DTOs and contract errors
+├── kernel/         plugin registry, capabilities and experiment lifecycle
+├── model/          topology, plan, groups, tables, run.json and errors
+├── build/          build orchestration over the Compiler port
+├── flows/          flows.json model, persistence and apply logic
+├── control/        runtime control server / client and journal
+├── traffic/        packet construction, parsing and capture orchestration
+├── plugins/
+│   ├── mininet_bmv2/   Mininet + BMv2 environment (compiler, dataplane,
+│   │                   controlplane, probe, entries, p4info)
+│   └── fake/           dependency-free environment for tests
+├── shell/
+│   └── lab.py      Lab facade over the kernel
+└── migrate.py      legacy runtime.json → flows.json migration tool
 ```
 
-Top-level modules:
+Core packages do not import Mininet, gRPC or P4Runtime. Those live behind the
+environment plugin. `import p4nest` is intentionally lightweight.
 
-```text
-topology.py   topology parsing and validation
-build.py      P4 compilation
-plan.py       execution plan
-session.py    Lab lifecycle
-cli.py        command line entry point
-```
+## Migration from 0.12
+
+`0.13` removes the compatibility shims. Use the new import paths:
+
+| Removed | Replacement |
+|---|---|
+| `p4nest.session.Lab` | `p4nest.shell.lab.Lab` |
+| `p4nest.topology` | `p4nest.model.topology` |
+| `p4nest.plan` | `p4nest.model.plan` |
+| `p4nest.paths` | `p4nest.model.paths` |
+| `p4nest.manifest` | `p4nest.model.manifest` |
+| `p4nest.group` | `p4nest.model.groups` |
+| `p4nest.errors` | `p4nest.model.errors` |
+| `p4nest.network` | `p4nest.plugins.mininet_bmv2` |
+| `p4nest.p4rt` | `p4nest.model.table` / plugin `entries.py` |
+| `p4nest.build.compiler` | `p4nest.plugins.mininet_bmv2.compiler` |
+
+The `Lab` API and CLI commands are unchanged; only the internal import paths
+moved.
 
 ## CLI
 

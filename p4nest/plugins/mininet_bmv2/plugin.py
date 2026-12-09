@@ -28,7 +28,7 @@ from .probe import MininetProbe
 
 MANIFEST = PluginManifest(
     name="mininet-bmv2",
-    version="0.12.0",
+    version="0.13.0",
     contract_version="1.1",
     switch_types=("bmv2",),
     capabilities=frozenset(
