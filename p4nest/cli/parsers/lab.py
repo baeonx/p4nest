@@ -2,7 +2,7 @@
 
 Responsibilities:
     - 为生命周期命令构造 parser。
-    - 复用 common 中的拓扑、插件、构建与旧参数组。
+    - 复用 common 中的拓扑、插件与构建参数组。
 
 Boundaries:
     - 只声明参数；不读取拓扑、flows 或 run.json。
@@ -14,9 +14,7 @@ import argparse
 
 from .common import (
     add_allow_external_outputs,
-    add_bmv2_legacy_args,
     add_build_args,
-    add_p4c_args,
     add_plugin_args,
     add_topology_args,
 )
@@ -29,7 +27,6 @@ def add_build_parser(subparsers: argparse._SubParsersAction) -> None:
     add_plugin_args(build)
     build.add_argument("--p4-source", default=None, help="default P4 source")
     add_build_args(build)
-    add_p4c_args(build)
     add_allow_external_outputs(build)
 
 
@@ -45,9 +42,7 @@ def add_run_parser(subparsers: argparse._SubParsersAction) -> None:
     run.add_argument("--p4-source", default=None, help="default P4 source")
     run.add_argument("--flows", default=None, help="flows JSON")
     add_build_args(run)
-    add_p4c_args(run)
     add_allow_external_outputs(run)
-    add_bmv2_legacy_args(run)
     run.add_argument("--log-dir", default=None, help="log directory")
     run.add_argument("--pcap-dir", default=None, help="pcap directory")
     run.add_argument(

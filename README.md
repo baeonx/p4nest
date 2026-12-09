@@ -180,7 +180,16 @@ p4nest plugins list
 
 `--control` 与 `--no-cli`、`--read-only` 互斥。控制服务需要跟随实验进程存活，实验退出时服务一起停止。
 
-旧的 `--p4c`、`--bmv2-exe`、`--grpc-base`、`--thrift-base`、`--device-id-base` 仍然可用，但会发出弃用警告；新代码建议统一使用 `--plugin-opt`。
+旧后端参数已从 CLI 移除，统一使用 `--plugin-opt`：
+
+| 已移除 | 新写法 |
+|---|---|
+| `--p4c` | `--plugin-opt p4c=...` |
+| `--p4c-arg` | `--plugin-opt p4c_args='[...]'` |
+| `--bmv2-exe` | `--plugin-opt bmv2_exe=...` |
+| `--grpc-base` | `--plugin-opt grpc_base=...` |
+| `--thrift-base` | `--plugin-opt thrift_base=...` |
+| `--device-id-base` | `--plugin-opt device_id_base=...` |
 
 ### switch 子命令
 
