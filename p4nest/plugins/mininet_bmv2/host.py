@@ -18,7 +18,7 @@ import shutil
 
 from mininet.node import Host
 
-logger = logging.getLogger("p4nest.network")
+logger = logging.getLogger("p4nest.plugins.mininet_bmv2")
 
 
 class P4Host(Host):

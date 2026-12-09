@@ -36,7 +36,7 @@ from mininet.net import Mininet
 from mininet.topo import Topo
 
 from ...model.errors import NetworkError, PrerequisiteError
-from ...plan import TopologyPlan
+from ...model.plan import TopologyPlan
 from .bmv2_switch import Bmv2Switch
 from .host import P4Host
 from .options import (
@@ -45,7 +45,7 @@ from .options import (
     DEFAULT_THRIFT_BASE,
 )
 
-logger = logging.getLogger("p4nest.network")
+logger = logging.getLogger("p4nest.plugins.mininet_bmv2")
 
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _HOST_COMMAND_TIMEOUT = 10.0

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 
-from ...session import Lab
-from ...topology import Topology
+from ...model.topology import Topology
+from ...shell.lab import Lab
 from ..common import parse_plugin_options
 from ..render import print_reads
 

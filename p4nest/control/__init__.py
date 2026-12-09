@@ -6,7 +6,7 @@ Responsibilities:
 
 Boundaries:
     - 不解析拓扑，不管理实验生命周期。
-    - 模块导入不加载 protobuf、gRPC、Mininet 或 ``p4rt``。
+    - 模块导入不加载 protobuf、gRPC、Mininet 或具体控制器。
 
 Thread safety:
     - ``ControlService`` 在单个 worker 线程中串行执行设备写操作。
@@ -75,7 +75,7 @@ __all__ = [
 
 
 def __getattr__(name: str):
-    """按需提供 legacy 控制器类型，避免模块导入时加载 ``p4rt``。
+    """按需提供 legacy 控制器类型，避免模块导入时加载具体控制器。
 
     Args:
         name: 请求的属性名。
@@ -87,7 +87,7 @@ def __getattr__(name: str):
         AttributeError: 属性不存在。
     """
     if name in ("Bmv2Controller", "SwitchController"):
-        from ..p4rt import Bmv2Controller, SwitchController
+        from ..plugins.mininet_bmv2.controller import Bmv2Controller, SwitchController
 
         mapping = {
             "Bmv2Controller": Bmv2Controller,

@@ -7,14 +7,14 @@ import warnings
 
 import pytest
 
-from p4nest.model.errors import NetworkError, PlanError
 from p4nest.flows.config import FlowConfig
 from p4nest.kernel.errors import ConfigurationError
+from p4nest.model.errors import NetworkError, PlanError
 from p4nest.model.run import RunStore
 from p4nest.model.table import TableEntrySpec
+from p4nest.model.topology import Topology
 from p4nest.plugins.fake import FakeChannel, FakePlugin
-from p4nest.session import Lab
-from p4nest.topology import Topology
+from p4nest.shell.lab import Lab
 
 
 def write_topology(tmp_path, *, switch_type: str | None = None) -> Topology:

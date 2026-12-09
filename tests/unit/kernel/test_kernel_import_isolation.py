@@ -14,7 +14,7 @@ def test_importing_kernel_does_not_load_backends_or_legacy_session() -> None:
         "import p4nest.kernel\n"
         f"loaded = [m for m in {HEAVY_MODULES!r} if m in sys.modules]\n"
         "assert not loaded, loaded\n"
-        "assert 'p4nest.session' not in sys.modules\n"
+        "assert 'p4nest.shell.lab' not in sys.modules\n"
         "assert 'p4nest.control' not in sys.modules\n"
     )
 

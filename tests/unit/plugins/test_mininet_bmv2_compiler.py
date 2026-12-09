@@ -1,17 +1,10 @@
-"""mininet-bmv2 编译器：插件实现与旧路径兼容。"""
+"""mininet-bmv2 编译器端口测试。"""
 
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
-
-from p4nest.build.compiler import P4Compiler as LegacyCompiler
-from p4nest.plugins.mininet_bmv2.compiler import P4Compiler
-
-
-def test_legacy_build_path_reexports_the_plugin_compiler():
-    assert LegacyCompiler is P4Compiler
 
 
 def test_plugin_compiler_does_not_import_build_package():

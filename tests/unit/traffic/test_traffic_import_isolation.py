@@ -17,7 +17,7 @@ def test_importing_traffic_does_not_load_backends_or_plugins() -> None:
         f"loaded = [m for m in {HEAVY_MODULES!r} if m in sys.modules]\n"
         "assert not loaded, loaded\n"
         "assert 'p4nest.plugins' not in sys.modules\n"
-        "assert 'p4nest.session' not in sys.modules\n"
+        "assert 'p4nest.shell.lab' not in sys.modules\n"
     )
 
     result = subprocess.run(

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from p4nest.build.compiler import P4Compiler
 from p4nest.contracts.compiler import CompileRequest
 from p4nest.contracts.errors import CompileError
+from p4nest.plugins.mininet_bmv2.compiler import P4Compiler
 
 FAKE_P4C = """#!/usr/bin/env python3
 import sys

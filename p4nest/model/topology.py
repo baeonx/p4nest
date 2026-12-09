@@ -26,7 +26,7 @@ from typing import Any
 
 from ..model.errors import PathResolutionError, TopologyError
 
-logger = logging.getLogger("p4nest.topology")
+logger = logging.getLogger("p4nest.model.topology")
 
 PathLike = str | Path
 _NAME_RE = re.compile(r"^\s*$")

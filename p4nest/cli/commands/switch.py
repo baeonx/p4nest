@@ -89,7 +89,7 @@ def _recover(args: argparse.Namespace) -> int:
 def _member_group(args: argparse.Namespace, kind: str) -> int:
     """执行 member/group 的读或写命令。"""
     from ...control.client import ControlClient
-    from ...p4rt.action_profile import group_from_dict, member_from_dict
+    from ...flows.records import group_from_dict, member_from_dict
 
     subcommand = getattr(args, f"{kind}_command", None)
     if subcommand is None:
@@ -170,7 +170,7 @@ def _read(args: argparse.Namespace) -> int:
 def _write(args: argparse.Namespace) -> int:
     """插入、修改或删除一条表项。"""
     from ...control.client import ControlClient
-    from ...p4rt.entry import entry_from_dict
+    from ...flows.records import entry_from_dict
 
     with ControlClient.from_run(Path(args.run), timeout=args.timeout) as client:
         switch = client.switch(args.switch)
@@ -205,7 +205,7 @@ def _default(args: argparse.Namespace) -> int:
 def _apply(args: argparse.Namespace) -> int:
     """批量应用更新。"""
     from ...control.client import ControlClient
-    from ...p4rt.entry import update_from_dict
+    from ...flows.records import update_from_dict
 
     with ControlClient.from_run(Path(args.run), timeout=args.timeout) as client:
         switch = client.switch(args.switch)

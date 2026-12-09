@@ -5,7 +5,7 @@ Responsibilities:
     - 复用 ``model.table`` 中的表项与 action profile 值对象。
 
 Boundaries:
-    - 不 import ``p4rt``、protobuf、Mininet 或具体控制器。
+    - 不 import protobuf、Mininet 或具体控制器。
     - 不拥有运行记录与控制服务；它们分别属于 ``model.run`` 与 ``control``。
 
 Thread safety:

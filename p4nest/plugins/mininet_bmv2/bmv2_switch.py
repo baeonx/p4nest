@@ -27,7 +27,7 @@ from mininet.node import Switch
 
 from ...model.errors import NetworkError
 
-logger = logging.getLogger("p4nest.network")
+logger = logging.getLogger("p4nest.plugins.mininet_bmv2")
 
 
 def _port_ready(host: str, port: int, timeout: float = 0.2) -> bool:

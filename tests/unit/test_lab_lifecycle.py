@@ -8,8 +8,8 @@ import pytest
 
 from p4nest.model.errors import ControlPlaneError, NetworkError
 from p4nest.model.run import RunStore
-from p4nest.session import Lab
-from p4nest.topology import HostSpec, SwitchSpec, Topology
+from p4nest.model.topology import HostSpec, SwitchSpec, Topology
+from p4nest.shell.lab import Lab
 
 
 class FakeProgram:
@@ -148,7 +148,7 @@ def prepare(monkeypatch, tmp_path, **lab_options):
 
     monkeypatch.setattr(lab, "_make_plan", lambda: plan)
     monkeypatch.setattr(lab, "_preflight", lambda selected: None)
-    monkeypatch.setattr("p4nest.session.BuildManager", FakeBuildManager)
+    monkeypatch.setattr("p4nest.shell.lab.BuildManager", FakeBuildManager)
     monkeypatch.setattr("p4nest.build.BuildManager", FakeBuildManager)
     monkeypatch.setattr(
         "p4nest.plugins.mininet_bmv2.builder.build_network", lambda plan, **kwargs: network
@@ -162,17 +162,14 @@ def prepare(monkeypatch, tmp_path, **lab_options):
 
 
 def test_legacy_connect_uses_runtime_ports(monkeypatch, tmp_path):
-    lab, _, network, _ = prepare(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        "p4nest.network.build_network", lambda plan, **kwargs: network
-    )
+    lab, _, _, _ = prepare(monkeypatch, tmp_path)
     lab.start()
     lab.wait_ready()
 
     def factory(name, address, device_id, request_dump=None):
         return FakeController(name, address, device_id, request_dump)
 
-    monkeypatch.setattr("p4nest.p4rt.Bmv2Controller", factory)
+    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.controller.Bmv2Controller", factory)
 
     lab.connect()
 
@@ -188,7 +185,6 @@ def test_legacy_start_passes_backend_options_to_builder(monkeypatch, tmp_path):
         return network
 
     monkeypatch.setattr("p4nest.plugins.mininet_bmv2.builder.build_network", factory)
-    monkeypatch.setattr("p4nest.network.build_network", factory)
 
     lab.start()
 

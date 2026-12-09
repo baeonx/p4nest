@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from p4nest.build import P4Compiler
+from p4nest.plugins.mininet_bmv2.compiler import P4Compiler
 from p4nest.plugins.mininet_bmv2.controlplane import Bmv2ControlPlane
 from p4nest.plugins.mininet_bmv2.dataplane import MininetDataPlane
 from p4nest.plugins.mininet_bmv2.options import (

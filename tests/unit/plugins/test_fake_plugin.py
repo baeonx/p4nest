@@ -66,7 +66,7 @@ def test_importing_fake_plugin_does_not_load_backends():
         "import p4nest.plugins.fake\n"
         "loaded = [m for m in ('mininet', 'grpc', 'p4') if m in sys.modules]\n"
         "assert not loaded, loaded\n"
-        "assert 'p4nest.p4rt' not in sys.modules\n"
+        "assert 'p4nest.plugins.mininet_bmv2.controller' not in sys.modules\n"
     )
 
     result = subprocess.run(

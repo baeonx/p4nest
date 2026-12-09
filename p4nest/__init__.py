@@ -10,10 +10,10 @@ from .model.errors import (
     TopologyError,
     TrafficError,
 )
-from .manifest import ProgramManifest, ProgramRecord
-from .paths import PathResolver
-from .plan import PlanBuilder, ProgramPlan, SwitchPlan, TopologyPlan
-from .topology import (
+from .model.manifest import ProgramManifest, ProgramRecord
+from .model.paths import PathResolver
+from .model.plan import PlanBuilder, ProgramPlan, SwitchPlan, TopologyPlan
+from .model.topology import (
     Endpoint,
     HostSpec,
     LinkSpec,
@@ -24,49 +24,41 @@ from .topology import (
 __version__ = "0.12.0"
 
 __all__ = [
-    "P4NestError",
-    "PathResolutionError",
-    "PlanError",
-    "TopologyError",
     "BuildError",
     "ControlPlaneError",
+    "Endpoint",
     "FlowError",
+    "HostSpec",
+    "Lab",
+    "LinkSpec",
     "NetworkError",
-    "PrerequisiteError",
-    "TrafficError",
+    "P4NestError",
+    "PathResolutionError",
     "PathResolver",
     "PlanBuilder",
+    "PlanError",
+    "PrerequisiteError",
     "ProgramManifest",
     "ProgramPlan",
     "ProgramRecord",
-    "SwitchPlan",
-    "TopologyPlan",
-    "Endpoint",
-    "HostSpec",
-    "LinkSpec",
-    "SwitchSpec",
-    "Topology",
-    "Lab",
     "SwitchCollection",
     "SwitchGroup",
-    "P4Host",
-    "Bmv2Switch",
-    "MininetNetwork",
-    "build_network",
+    "SwitchPlan",
+    "SwitchSpec",
+    "Topology",
+    "TopologyError",
+    "TopologyPlan",
+    "TrafficError",
 ]
 
 
 def __getattr__(name: str):
     if name == "Lab":
-        from .session import Lab
+        from .shell.lab import Lab
 
         return Lab
     if name in ("SwitchCollection", "SwitchGroup"):
         from .model.groups import SwitchCollection, SwitchGroup
 
         return {"SwitchCollection": SwitchCollection, "SwitchGroup": SwitchGroup}[name]
-    if name in ("P4Host", "Bmv2Switch", "MininetNetwork", "build_network"):
-        from . import network
-
-        return getattr(network, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

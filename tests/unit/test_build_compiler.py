@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from p4nest.build.compiler import P4Compiler
 from p4nest.contracts.compiler import CompileRequest
+from p4nest.plugins.mininet_bmv2.compiler import P4Compiler
 
 
 def make_request(tmp_path, text: str = "// p4\n") -> CompileRequest:

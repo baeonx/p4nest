@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from p4nest.manifest import ProgramManifest
+from p4nest.model.manifest import ProgramManifest
 from p4nest.model.plan import ProgramPlan, SwitchPlan, TopologyPlan
 from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 

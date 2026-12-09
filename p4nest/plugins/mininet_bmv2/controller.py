@@ -30,27 +30,25 @@ from p4.v1 import p4runtime_pb2_grpc
 
 from ...model.errors import ControlPlaneError
 from ...model.runtime import ControlEndpoint
-from ...p4rt.action_profile import (
+from .entries import (
     ActionProfileGroupSpec,
     ActionProfileGroupView,
     ActionProfileMemberSpec,
     ActionProfileMemberView,
-    build_action_profile_group,
-    build_action_profile_member,
-    view_from_action_profile_group,
-    view_from_action_profile_member,
-)
-from ...p4rt.entry import (
     TableEntrySpec,
     TableEntryView,
     TableUpdate,
+    build_action_profile_group,
+    build_action_profile_member,
     build_table_entry,
+    view_from_action_profile_group,
+    view_from_action_profile_member,
     view_from_table_entry,
 )
-from ...p4rt.errors import rpc_error_text, status_error_text
-from ...p4rt.p4info import P4InfoHelper
+from .p4info import P4InfoHelper
+from .rpc_errors import rpc_error_text, status_error_text
 
-logger = logging.getLogger("p4nest.p4rt")
+logger = logging.getLogger("p4nest.plugins.mininet_bmv2.controller")
 
 
 class SwitchController(Protocol):

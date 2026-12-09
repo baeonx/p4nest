@@ -10,12 +10,12 @@ import pytest
 
 from p4nest.model.errors import NetworkError
 from p4nest.model.plan import ProgramPlan, SwitchPlan, TopologyPlan
+from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 from p4nest.plugins.mininet_bmv2.builder import (
     MininetNetwork,
     _PlanTopo,
     _resolve_switch_ports,
 )
-from p4nest.topology import HostSpec, SwitchSpec, Topology
 
 
 def make_topology(tmp_path: Path, *switches: SwitchSpec) -> Topology:

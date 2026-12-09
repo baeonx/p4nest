@@ -3,7 +3,7 @@ import json
 import pytest
 
 from p4nest.model.errors import PathResolutionError, TopologyError
-from p4nest.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
+from p4nest.model.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
 
 
 def write_topology(tmp_path, payload, name="topology.json"):

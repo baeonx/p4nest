@@ -14,7 +14,7 @@ def test_importing_contracts_does_not_load_backends() -> None:
         "import p4nest.contracts\n"
         "loaded = [m for m in %r if m in sys.modules]\n"
         "assert not loaded, loaded\n"
-        "assert 'p4nest.session' not in sys.modules\n"
+        "assert 'p4nest.shell.lab' not in sys.modules\n"
     ) % (HEAVY_MODULES,)
 
     result = subprocess.run(
@@ -28,7 +28,7 @@ def test_importing_contracts_does_not_load_backends() -> None:
 
 
 def test_contracts_export_the_public_vocabulary() -> None:
-    import p4nest.contracts as contracts
+    from p4nest import contracts
 
     for name in (
         "CONTRACT_VERSION",

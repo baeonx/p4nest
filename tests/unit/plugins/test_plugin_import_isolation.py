@@ -16,8 +16,8 @@ def test_importing_shell_does_not_load_backends() -> None:
         "import p4nest.plugins.mininet_bmv2\n"
         f"loaded = [m for m in {HEAVY_MODULES!r} if m in sys.modules]\n"
         "assert not loaded, loaded\n"
-        "assert 'p4nest.network' not in sys.modules\n"
-        "assert 'p4nest.p4rt' not in sys.modules\n"
+        "assert 'p4nest.plugins.mininet_bmv2.builder' not in sys.modules\n"
+        "assert 'p4nest.plugins.mininet_bmv2.controller' not in sys.modules\n"
     )
 
     result = subprocess.run(

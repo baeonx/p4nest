@@ -14,10 +14,10 @@ from p4nest.kernel import (
     PluginRegistry,
     prepare_plugin_options,
 )
+from p4nest.model.plan import PlanBuilder
 from p4nest.model.run import RunStore
 from p4nest.model.table import TableEntrySpec
-from p4nest.plan import PlanBuilder
-from p4nest.topology import Topology
+from p4nest.model.topology import Topology
 
 
 def write_topology(tmp_path) -> Topology:

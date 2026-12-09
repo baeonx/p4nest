@@ -5,7 +5,7 @@ from pathlib import Path
 from google.protobuf import text_format
 from p4.config.v1 import p4info_pb2
 
-from ..model.errors import ControlPlaneError
+from ...model.errors import ControlPlaneError
 
 
 class P4InfoHelper:

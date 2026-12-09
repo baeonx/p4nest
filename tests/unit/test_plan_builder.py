@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from p4nest.model.errors import PlanError
-from p4nest.plan import PlanBuilder
-from p4nest.topology import HostSpec, SwitchSpec, Topology
+from p4nest.model.plan import PlanBuilder
+from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 
 
 def make_topology(tmp_path: Path, *, switch_type: str | None = None) -> Topology:

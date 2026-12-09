@@ -17,7 +17,7 @@ from p4nest.kernel.experiment import ExperimentKernel
 from p4nest.kernel.state import ExperimentState
 from p4nest.model.run import RunStore
 from p4nest.model.runtime import ControlEndpoint, HostRuntime, SwitchRuntime
-from p4nest.topology import HostSpec, SwitchSpec, Topology
+from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 
 
 class FakeHandle:

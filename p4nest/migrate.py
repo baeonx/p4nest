@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .model.errors import FlowError
-from .paths import PathResolver
 from .flows.config import FlowConfig
+from .model.errors import FlowError
+from .model.paths import PathResolver
 
 
 @dataclass(frozen=True)

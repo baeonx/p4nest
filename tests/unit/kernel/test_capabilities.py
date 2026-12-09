@@ -13,7 +13,7 @@ from p4nest.kernel.capabilities import (
     negotiate,
 )
 from p4nest.kernel.errors import CapabilityError, UnsupportedSwitchTypeError
-from p4nest.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
+from p4nest.model.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
 
 
 def topology(*, switches=None, hosts=None, links=()):
