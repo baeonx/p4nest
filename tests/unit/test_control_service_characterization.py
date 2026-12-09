@@ -13,7 +13,7 @@ import pytest
 
 from p4nest.control.protocol import ControlRequest
 from p4nest.control.service import ControlService
-from p4nest.errors import FlowError
+from p4nest.model.errors import FlowError
 from p4nest.p4rt.entry import TableEntrySpec, TableEntryView, TableUpdate
 
 

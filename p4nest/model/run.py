@@ -24,7 +24,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ..errors import P4NestError
+from ..model.errors import P4NestError
 
 SCHEMA_VERSION = 2
 

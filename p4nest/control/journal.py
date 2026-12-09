@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 
 STATES = {
     "ACTIVE",

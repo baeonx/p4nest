@@ -7,7 +7,7 @@ import base64
 import json
 from pathlib import Path
 
-from ...errors import P4NestError
+from ...model.errors import P4NestError
 from ..common import print_json, read_json
 from ..render import print_journal_result, print_switch_result
 

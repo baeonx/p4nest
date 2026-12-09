@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from ...errors import P4NestError
+from ...model.errors import P4NestError
 from ..common import print_json
 
 

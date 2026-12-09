@@ -28,7 +28,7 @@ import grpc
 from p4.v1 import p4runtime_pb2 as p4runtime
 from p4.v1 import p4runtime_pb2_grpc
 
-from ...errors import ControlPlaneError
+from ...model.errors import ControlPlaneError
 from ...model.runtime import ControlEndpoint
 from ...p4rt.action_profile import (
     ActionProfileGroupSpec,

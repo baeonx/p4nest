@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from p4nest.errors import PathResolutionError, TopologyError
+from p4nest.model.errors import PathResolutionError, TopologyError
 from p4nest.topology import Endpoint, HostSpec, LinkSpec, SwitchSpec, Topology
 
 

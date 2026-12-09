@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from p4nest.errors import ControlPlaneError, FlowError
+from p4nest.model.errors import ControlPlaneError, FlowError
 from p4nest.flows.apply import apply_flows
 from p4nest.flows.config import FlowConfig
 from p4nest.model.table import (

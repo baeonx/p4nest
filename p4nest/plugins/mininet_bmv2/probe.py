@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -281,7 +282,7 @@ class MininetProbe:
                         str(pid),
                         sys.executable,
                         "-m",
-                        "p4nest.traffic._inject",
+                        "p4nest.plugins.mininet_bmv2.probe",
                         interface,
                         str(packet_file),
                     ],
@@ -304,6 +305,45 @@ class MininetProbe:
                 f"host injection failed on {host}: {details}",
                 code="inject-failed",
             )
+
+
+def _inject_packet(interface: str, packet_file: Path) -> None:
+    """在主机命名空间内把原始帧写到指定接口。
+
+    Args:
+        interface: 主机侧接口名。
+        packet_file: 存放原始帧的文件。
+
+    Raises:
+        OSError: 文件不可读、接口不可绑定或写入失败。
+    """
+    data = packet_file.read_bytes()
+    if not data:
+        raise ValueError("empty packet")
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    try:
+        sock.bind((interface, 0))
+        sock.send(data)
+    finally:
+        sock.close()
+
+
+def _inject_main(argv: list[str]) -> int:
+    """``python -m p4nest.plugins.mininet_bmv2.probe`` 的注入入口。"""
+    if len(argv) != 2:
+        print("usage: _inject INTERFACE PACKET_FILE", file=sys.stderr)
+        return 2
+    interface, packet_file = argv
+    try:
+        _inject_packet(interface, Path(packet_file))
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_inject_main(sys.argv[1:]))
 
 
 __all__ = ["MininetCaptureHandle", "MininetProbe"]

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from p4nest.errors import NetworkError
+from p4nest.model.errors import NetworkError
 from p4nest.model.plan import ProgramPlan, SwitchPlan, TopologyPlan
 from p4nest.plugins.mininet_bmv2.builder import (
     MininetNetwork,

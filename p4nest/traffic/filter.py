@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from .errors import TrafficError
+from ..model.errors import TrafficError
 
 
 class PacketFilter:
     def __init__(self) -> None:
         self._parts: list[str] = []
 
-    def _add(self, part: str) -> "PacketFilter":
+    def _add(self, part: str) -> PacketFilter:
         if part:
             self._parts.append(part)
         return self
@@ -18,7 +18,7 @@ class PacketFilter:
         src: str | None = None,
         dst: str | None = None,
         ether_type: int | None = None,
-    ) -> "PacketFilter":
+    ) -> PacketFilter:
         if src:
             self._add(f"ether src {src}")
         if dst:
@@ -27,7 +27,7 @@ class PacketFilter:
             self._add(f"ether proto 0x{ether_type:04x}")
         return self
 
-    def arp(self) -> "PacketFilter":
+    def arp(self) -> PacketFilter:
         return self._add("arp")
 
     def ipv4(
@@ -35,7 +35,7 @@ class PacketFilter:
         *,
         src: str | None = None,
         dst: str | None = None,
-    ) -> "PacketFilter":
+    ) -> PacketFilter:
         self._add("ip")
         if src:
             self._add(f"src host {src}")
@@ -48,7 +48,7 @@ class PacketFilter:
         *,
         src: str | None = None,
         dst: str | None = None,
-    ) -> "PacketFilter":
+    ) -> PacketFilter:
         self._add("ip6")
         if src:
             self._add(f"src host {src}")
@@ -61,7 +61,7 @@ class PacketFilter:
         *,
         sport: int | None = None,
         dport: int | None = None,
-    ) -> "PacketFilter":
+    ) -> PacketFilter:
         self._add("udp")
         if sport is not None:
             self._add(f"src port {sport}")
@@ -74,7 +74,7 @@ class PacketFilter:
         *,
         sport: int | None = None,
         dport: int | None = None,
-    ) -> "PacketFilter":
+    ) -> PacketFilter:
         self._add("tcp")
         if sport is not None:
             self._add(f"src port {sport}")
@@ -82,7 +82,7 @@ class PacketFilter:
             self._add(f"dst port {dport}")
         return self
 
-    def raw(self, expression: str) -> "PacketFilter":
+    def raw(self, expression: str) -> PacketFilter:
         if not isinstance(expression, str) or not expression.strip():
             raise TrafficError("raw filter must not be empty")
         return self._add(expression.strip())

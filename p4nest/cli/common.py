@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..errors import P4NestError
+from ..model.errors import P4NestError
 
 
 def read_json(path: str, label: str) -> object:

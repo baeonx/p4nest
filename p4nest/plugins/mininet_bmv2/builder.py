@@ -35,7 +35,7 @@ from mininet.link import TCLink
 from mininet.net import Mininet
 from mininet.topo import Topo
 
-from ...errors import NetworkError, PrerequisiteError
+from ...model.errors import NetworkError, PrerequisiteError
 from ...plan import TopologyPlan
 from .bmv2_switch import Bmv2Switch
 from .host import P4Host

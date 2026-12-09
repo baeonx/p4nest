@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ..contracts.compiler import Compiler, CompileRequest
 from ..contracts.errors import CompileError
-from ..errors import BuildError
+from ..model.errors import BuildError
 from ..model.plan import ProgramPlan, TopologyPlan
 from ._files import artifact_ok
 

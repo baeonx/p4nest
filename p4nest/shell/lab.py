@@ -24,7 +24,7 @@ from ..contracts.errors import (
 from ..contracts.errors import (
     DataPlaneError,
 )
-from ..errors import BuildError, ControlPlaneError, NetworkError
+from ..model.errors import BuildError, ControlPlaneError, NetworkError
 from ..kernel.errors import KernelError
 from ..model.plan import ProgramPlan, TopologyPlan
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 from ..model.table import (
     ActionProfileGroupSpec,
     ActionProfileMemberSpec,

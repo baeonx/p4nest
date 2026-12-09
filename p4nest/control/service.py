@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ..contracts.controlplane import ControlChannel
-from ..errors import ControlPlaneError, FlowError
+from ..model.errors import ControlPlaneError, FlowError
 from ..flows.records import (
     entry_from_dict,
     entry_to_dict,

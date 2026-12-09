@@ -4,7 +4,7 @@ import ipaddress
 import re
 from typing import Any
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 
 _MAC_RE = re.compile(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 

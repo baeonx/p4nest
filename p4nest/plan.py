@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from .errors import PathResolutionError, PlanError
+from .model.errors import PathResolutionError, PlanError
 from .model.plan import ProgramOverride, ProgramPlan, SwitchPlan, TopologyPlan
 from .model.topology import SwitchSpec, Topology
 from .paths import PathResolver

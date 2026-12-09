@@ -10,7 +10,7 @@ import pytest
 from p4nest.build.manager import BuildManager
 from p4nest.contracts.compiler import CompileResult, PipelineArtifacts
 from p4nest.contracts.errors import CompileError
-from p4nest.errors import BuildError
+from p4nest.model.errors import BuildError
 from p4nest.model.plan import ProgramPlan, SwitchPlan, TopologyPlan
 from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 

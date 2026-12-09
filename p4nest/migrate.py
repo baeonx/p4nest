@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .errors import FlowError
+from .model.errors import FlowError
 from .paths import PathResolver
 from .flows.config import FlowConfig
 

@@ -27,7 +27,7 @@ from typing import Any
 from ..contracts import traffic as contract_traffic
 from ..contracts.controlplane import ControlChannel
 from ..contracts.probe import CaptureHandle, Probe, ProbeContext
-from .errors import TrafficError
+from ..model.errors import TrafficError
 from .filter import PacketFilter
 from .packet import Packet
 from .parser import PacketParser

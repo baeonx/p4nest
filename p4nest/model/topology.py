@@ -24,7 +24,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ..errors import PathResolutionError, TopologyError
+from ..model.errors import PathResolutionError, TopologyError
 
 logger = logging.getLogger("p4nest.topology")
 

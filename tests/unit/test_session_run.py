@@ -1,6 +1,6 @@
 import pytest
 
-from p4nest.errors import ControlPlaneError
+from p4nest.model.errors import ControlPlaneError
 from p4nest.session import Lab
 from p4nest.topology import HostSpec, SwitchSpec, Topology
 

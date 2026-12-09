@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..errors import FlowError
+from ..model.errors import FlowError
 from ..model.table import (
     ActionProfileUpdate,
     TableEntrySpec,

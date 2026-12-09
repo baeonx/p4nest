@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from p4nest.errors import ControlPlaneError, NetworkError
+from p4nest.model.errors import ControlPlaneError, NetworkError
 from p4nest.model.run import RunStore
 from p4nest.session import Lab
 from p4nest.topology import HostSpec, SwitchSpec, Topology

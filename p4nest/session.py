@@ -8,7 +8,7 @@ from typing import Mapping, Sequence
 
 from .build import BuildManager, BuildReport
 from .contracts.plugin import EnvironmentPlugin
-from .errors import (
+from .model.errors import (
     BuildError,
     ControlPlaneError,
     FlowError,
@@ -16,7 +16,7 @@ from .errors import (
     PathResolutionError,
     PlanError,
 )
-from .group import SwitchCollection, SwitchGroup
+from .model.groups import SwitchCollection, SwitchGroup
 from .paths import PathResolver
 from .plan import PlanBuilder, ProgramOverride, TopologyPlan
 from .topology import SwitchSpec, Topology

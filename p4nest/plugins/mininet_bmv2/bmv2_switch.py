@@ -25,7 +25,7 @@ from pathlib import Path
 
 from mininet.node import Switch
 
-from ...errors import NetworkError
+from ...model.errors import NetworkError
 
 logger = logging.getLogger("p4nest.network")
 

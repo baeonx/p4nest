@@ -263,7 +263,7 @@ def test_send_from_host_runs_inject_module_in_namespace(
         sys.executable,
         "-m",
     ]
-    assert commands[0][5:7] == ["p4nest.traffic._inject", "h1-eth0"]
+    assert commands[0][5:7] == ["p4nest.plugins.mininet_bmv2.probe", "h1-eth0"]
     assert not Path(commands[0][7]).exists()
 
 

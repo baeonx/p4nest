@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 from .protocol import ControlProtocol, ControlResponse
 from .service import ControlService
 

@@ -20,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from ..errors import ControlPlaneError, FlowError
+from ..model.errors import ControlPlaneError, FlowError
 from ..model.table import (
     ActionProfileGroupSpec,
     ActionProfileMemberSpec,

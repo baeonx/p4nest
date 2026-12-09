@@ -1,9 +1,7 @@
-from .errors import TrafficError
+from ..model.errors import TrafficError
 from .filter import PacketFilter
-from .header import Header
-from .packet import Packet, PacketBuilder
+from .packet import Header, Packet, PacketBuilder
 from .parser import PacketParser
-from .probe import PacketProbe
 from .result import CaptureResult, PacketResult, ProbeResult
 from .service import TrafficService
 
@@ -14,7 +12,6 @@ __all__ = [
     "PacketBuilder",
     "PacketFilter",
     "PacketParser",
-    "PacketProbe",
     "PacketResult",
     "ProbeResult",
     "TrafficError",

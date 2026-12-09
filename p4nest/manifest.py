@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .errors import BuildError
+from .model.errors import BuildError
 from .plan import TopologyPlan
 
 MANIFEST_SCHEMA_VERSION = 1

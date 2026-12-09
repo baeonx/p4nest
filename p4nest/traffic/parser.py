@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import ipaddress
 import struct
-from dataclasses import replace
 from typing import Any
 
-from .errors import TrafficError
-from .header import Header
+from ..model.errors import TrafficError
+from .packet import Header
 from .result import PacketResult
 
 
@@ -14,33 +13,33 @@ class PacketParser:
     def __init__(self) -> None:
         self._layers: list[str | Header] = []
 
-    def ethernet(self) -> "PacketParser":
+    def ethernet(self) -> PacketParser:
         self._layers.append("ethernet")
         return self
 
-    def ipv4(self) -> "PacketParser":
+    def ipv4(self) -> PacketParser:
         self._layers.append("ipv4")
         return self
 
-    def ipv6(self) -> "PacketParser":
+    def ipv6(self) -> PacketParser:
         self._layers.append("ipv6")
         return self
 
-    def udp(self) -> "PacketParser":
+    def udp(self) -> PacketParser:
         self._layers.append("udp")
         return self
 
-    def tcp(self) -> "PacketParser":
+    def tcp(self) -> PacketParser:
         self._layers.append("tcp")
         return self
 
-    def add_header(self, header: Header) -> "PacketParser":
+    def add_header(self, header: Header) -> PacketParser:
         if not isinstance(header, Header):
             raise TrafficError("add_header requires a Header")
         self._layers.append(header)
         return self
 
-    def payload(self) -> "PacketParser":
+    def payload(self) -> PacketParser:
         self._layers.append("payload")
         return self
 

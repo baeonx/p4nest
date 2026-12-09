@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from ..errors import P4NestError
+from ..model.errors import P4NestError
 from .commands import doctor, lab, plugins, switch
 from .parser import _build_parser
 

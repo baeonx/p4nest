@@ -1,4 +1,4 @@
-from .errors import (
+from .model.errors import (
     BuildError,
     ControlPlaneError,
     FlowError,
@@ -62,7 +62,7 @@ def __getattr__(name: str):
 
         return Lab
     if name in ("SwitchCollection", "SwitchGroup"):
-        from .group import SwitchCollection, SwitchGroup
+        from .model.groups import SwitchCollection, SwitchGroup
 
         return {"SwitchCollection": SwitchCollection, "SwitchGroup": SwitchGroup}[name]
     if name in ("P4Host", "Bmv2Switch", "MininetNetwork", "build_network"):

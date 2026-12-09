@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 
 
 def _positive_id(value: Any, label: str) -> int:

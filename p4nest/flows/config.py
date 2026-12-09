@@ -25,7 +25,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ..errors import FlowError
+from ..model.errors import FlowError
 from ..model.table import (
     ActionProfileGroupSpec,
     ActionProfileMemberSpec,

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from p4nest.errors import BuildError, PlanError
+from p4nest.model.errors import BuildError, PlanError
 from p4nest.session import Lab
 from p4nest.topology import HostSpec, SwitchSpec, Topology
 

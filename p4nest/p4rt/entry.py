@@ -6,7 +6,7 @@ from typing import Any
 from p4.config.v1 import p4info_pb2
 from p4.v1 import p4runtime_pb2
 
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 from ..flows.records import (
     entry_from_dict,
     entry_to_dict,

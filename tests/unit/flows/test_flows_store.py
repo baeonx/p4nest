@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from p4nest.errors import FlowError
+from p4nest.model.errors import FlowError
 from p4nest.flows.config import FlowConfig
 from p4nest.flows.store import FlowStore
 from p4nest.model.table import (

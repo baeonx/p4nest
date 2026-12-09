@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..contracts.controlplane import ControlChannel
-from ..errors import ControlPlaneError
+from ..model.errors import ControlPlaneError
 from ..flows.config import FlowConfig
 from ..flows.records import (
     entry_from_dict,

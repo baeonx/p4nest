@@ -18,7 +18,7 @@ import ipaddress
 from dataclasses import dataclass
 from typing import Any
 
-from ..errors import FlowError
+from ..model.errors import FlowError
 
 
 def _require_int(value: Any, label: str) -> int:

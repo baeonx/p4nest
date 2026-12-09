@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from p4nest.errors import ControlPlaneError
+from p4nest.model.errors import ControlPlaneError
 from p4nest.model.table import (
     ActionProfileGroupSpec,
     ActionProfileMemberSpec,

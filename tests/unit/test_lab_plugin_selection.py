@@ -7,7 +7,7 @@ import warnings
 
 import pytest
 
-from p4nest.errors import NetworkError, PlanError
+from p4nest.model.errors import NetworkError, PlanError
 from p4nest.flows.config import FlowConfig
 from p4nest.kernel.errors import ConfigurationError
 from p4nest.model.run import RunStore

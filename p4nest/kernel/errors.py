@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ..errors import P4NestError
+from ..model.errors import P4NestError
 
 
 class KernelError(P4NestError):
