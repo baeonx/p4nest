@@ -63,6 +63,18 @@ from .p4info import P4InfoHelper
 def build_action(
     action: p4info_pb2.Action, params: Mapping[str, Any]
 ) -> p4runtime_pb2.Action:
+    """把动作参数编码成 P4Runtime ``Action``。
+
+    Args:
+        action: P4Info 中的动作定义。
+        params: 参数名到值的映射，必须与动作定义完全一致。
+
+    Returns:
+        带 action id 与已编码参数的 ``Action``。
+
+    Raises:
+        ControlPlaneError: 参数不是映射，或存在缺失、未知参数。
+    """
     if not isinstance(params, Mapping):
         raise ControlPlaneError(
             f"action {action.preamble.name}: params must be a mapping"
@@ -118,90 +130,174 @@ def build_table_entry(
     implementation_id = getattr(table, "implementation_id", 0)
 
     if spec.default_action:
-        if spec.match:
-            raise ControlPlaneError(
-                f"table {spec.table}: default action must not have match fields"
-            )
-        if spec.action_profile_member_id is not None or spec.action_profile_group_id is not None:
-            raise ControlPlaneError(
-                f"table {spec.table}: default action must use a direct action"
-            )
-        entry.is_default_action = True
+        _apply_default_action(spec, entry)
     else:
-        if not isinstance(spec.match, Mapping):
-            raise ControlPlaneError(
-                f"table {spec.table}: match must be a mapping"
-            )
-        fields = {field.name: field for field in table.match_fields}
-        provided = set(spec.match)
-        unknown = provided.difference(fields)
-        if unknown:
-            raise ControlPlaneError(
-                f"table {spec.table}: unknown match fields {sorted(unknown)}"
-            )
-        for field in table.match_fields:
-            if field.name not in provided and match_type_name(field) != "OPTIONAL":
-                raise ControlPlaneError(
-                    f"table {spec.table}: missing match field {field.name}"
-                )
-        for name, value in spec.match.items():
-            match = build_match_field(fields[name], value)
-            if match is not None:
-                entry.match.append(match)
-
-        needs_priority = any(
-            match_type_name(field) in ("TERNARY", "RANGE")
-            for field in table.match_fields
-        )
-        if needs_priority:
-            if (
-                spec.priority is None
-                or isinstance(spec.priority, bool)
-                or not isinstance(spec.priority, int)
-                or spec.priority <= 0
-            ):
-                raise ControlPlaneError(
-                    f"table {spec.table}: positive priority is required"
-                )
-            entry.priority = spec.priority
+        _apply_match(spec, table, entry)
+        _apply_priority(spec, table, entry)
 
     if not for_delete:
-        selected = [
-            spec.action is not None,
-            spec.action_profile_member_id is not None,
-            spec.action_profile_group_id is not None,
-        ]
-        if sum(selected) != 1:
-            raise ControlPlaneError(
-                f"table {spec.table}: exactly one of action, "
-                "action_profile_member_id, action_profile_group_id is required"
-            )
-        if spec.action_profile_member_id is not None or spec.action_profile_group_id is not None:
-            if not implementation_id:
-                raise ControlPlaneError(
-                    f"table {spec.table}: does not use an action profile"
-                )
-        elif implementation_id:
-            raise ControlPlaneError(
-                f"table {spec.table}: requires action profile member/group"
-            )
-        if spec.action_profile_member_id is not None:
-            if spec.action_profile_member_id < 0:
-                raise ControlPlaneError(
-                    f"table {spec.table}: action_profile_member_id must be >= 0"
-                )
-            entry.action.action_profile_member_id = spec.action_profile_member_id
-        elif spec.action_profile_group_id is not None:
-            if spec.action_profile_group_id < 0:
-                raise ControlPlaneError(
-                    f"table {spec.table}: action_profile_group_id must be >= 0"
-                )
-            entry.action.action_profile_group_id = spec.action_profile_group_id
-        else:
-            action = p4info.action(spec.action or "")
-            entry.action.action.CopyFrom(build_action(action, spec.params or {}))
+        _apply_action_source(spec, entry, p4info, implementation_id)
 
     return entry
+
+
+def _apply_default_action(
+    spec: TableEntrySpec, entry: p4runtime_pb2.TableEntry
+) -> None:
+    """标记默认动作表项，并拒绝匹配字段或 action profile 引用。"""
+    if spec.match:
+        raise ControlPlaneError(
+            f"table {spec.table}: default action must not have match fields"
+        )
+    if spec.action_profile_member_id is not None or spec.action_profile_group_id is not None:
+        raise ControlPlaneError(
+            f"table {spec.table}: default action must use a direct action"
+        )
+    entry.is_default_action = True
+
+
+def _apply_match(
+    spec: TableEntrySpec,
+    table: p4info_pb2.Table,
+    entry: p4runtime_pb2.TableEntry,
+) -> None:
+    """校验并编码匹配字段。
+
+    Args:
+        spec: 待写入的表项。
+        table: 表项的 P4Info 定义。
+        entry: 目标 ``TableEntry``，匹配字段会被就地追加。
+
+    Raises:
+        ControlPlaneError: 匹配字段不是映射，或存在未知、缺失字段。
+    """
+    if not isinstance(spec.match, Mapping):
+        raise ControlPlaneError(f"table {spec.table}: match must be a mapping")
+    fields = {field.name: field for field in table.match_fields}
+    provided = set(spec.match)
+    unknown = provided.difference(fields)
+    if unknown:
+        raise ControlPlaneError(
+            f"table {spec.table}: unknown match fields {sorted(unknown)}"
+        )
+    for field in table.match_fields:
+        if field.name not in provided and match_type_name(field) != "OPTIONAL":
+            raise ControlPlaneError(
+                f"table {spec.table}: missing match field {field.name}"
+            )
+    for name, value in spec.match.items():
+        match = build_match_field(fields[name], value)
+        if match is not None:
+            entry.match.append(match)
+
+
+def _apply_priority(
+    spec: TableEntrySpec,
+    table: p4info_pb2.Table,
+    entry: p4runtime_pb2.TableEntry,
+) -> None:
+    """为 TERNARY/RANGE 表写入正整数优先级。
+
+    Raises:
+        ControlPlaneError: 表需要优先级但 ``spec.priority`` 缺失或非正。
+    """
+    needs_priority = any(
+        match_type_name(field) in ("TERNARY", "RANGE")
+        for field in table.match_fields
+    )
+    if not needs_priority:
+        return
+    if (
+        spec.priority is None
+        or isinstance(spec.priority, bool)
+        or not isinstance(spec.priority, int)
+        or spec.priority <= 0
+    ):
+        raise ControlPlaneError(
+            f"table {spec.table}: positive priority is required"
+        )
+    entry.priority = spec.priority
+
+
+def _apply_action_source(
+    spec: TableEntrySpec,
+    entry: p4runtime_pb2.TableEntry,
+    p4info: P4InfoHelper,
+    implementation_id: int,
+) -> None:
+    """编码直接动作或 action profile 引用。
+
+    Args:
+        spec: 待写入的表项。
+        entry: 目标 ``TableEntry``，动作会被就地写入。
+        p4info: P4Info 查询器。
+        implementation_id: 表绑定的 action profile id；``0`` 表示未绑定。
+
+    Raises:
+        ControlPlaneError: 动作来源不唯一、与 action profile 不匹配，
+            或 member/group id 为负数。
+    """
+    selected = [
+        spec.action is not None,
+        spec.action_profile_member_id is not None,
+        spec.action_profile_group_id is not None,
+    ]
+    if sum(selected) != 1:
+        raise ControlPlaneError(
+            f"table {spec.table}: exactly one of action, "
+            "action_profile_member_id, action_profile_group_id is required"
+        )
+    uses_profile = (
+        spec.action_profile_member_id is not None
+        or spec.action_profile_group_id is not None
+    )
+    if uses_profile and not implementation_id:
+        raise ControlPlaneError(
+            f"table {spec.table}: does not use an action profile"
+        )
+    if not uses_profile and implementation_id:
+        raise ControlPlaneError(
+            f"table {spec.table}: requires action profile member/group"
+        )
+    if spec.action_profile_member_id is not None:
+        if spec.action_profile_member_id < 0:
+            raise ControlPlaneError(
+                f"table {spec.table}: action_profile_member_id must be >= 0"
+            )
+        entry.action.action_profile_member_id = spec.action_profile_member_id
+    elif spec.action_profile_group_id is not None:
+        if spec.action_profile_group_id < 0:
+            raise ControlPlaneError(
+                f"table {spec.table}: action_profile_group_id must be >= 0"
+            )
+        entry.action.action_profile_group_id = spec.action_profile_group_id
+    else:
+        action = p4info.action(spec.action or "")
+        entry.action.action.CopyFrom(build_action(action, spec.params or {}))
+
+
+def _decode_action(
+    action: p4runtime_pb2.Action,
+    p4info: P4InfoHelper,
+) -> tuple[p4info_pb2.Action, dict[str, Any]]:
+    """解码 P4Runtime 动作为 P4Info 定义与参数名映射。
+
+    Args:
+        action: 待解码的 ``Action``。
+        p4info: P4Info 查询器。
+
+    Returns:
+        动作定义和参数名到解码值的映射。
+
+    Raises:
+        ControlPlaneError: 动作或参数 id 不在 P4Info 中。
+    """
+    definition = p4info.action_by_id(action.action_id)
+    params: dict[str, Any] = {}
+    for param in action.params:
+        param_def = p4info.action_param_by_id(definition.preamble.id, param.param_id)
+        params[param_def.name] = decode_value(param.value, param_def.bitwidth)
+    return definition, params
 
 
 def view_from_table_entry(
@@ -230,15 +326,8 @@ def view_from_table_entry(
     if entry.HasField("action"):
         action_type = entry.action.WhichOneof("type")
         if action_type == "action":
-            action = p4info.action_by_id(entry.action.action.action_id)
+            action, params = _decode_action(entry.action.action, p4info)
             action_name = action.preamble.name
-            for param in entry.action.action.params:
-                definition = p4info.action_param_by_id(
-                    action.preamble.id, param.param_id
-                )
-                params[definition.name] = decode_value(
-                    param.value, definition.bitwidth
-                )
         elif action_type == "action_profile_member_id":
             member_id = entry.action.action_profile_member_id
         elif action_type == "action_profile_group_id":
@@ -254,9 +343,23 @@ def view_from_table_entry(
         action_profile_member_id=member_id,
         action_profile_group_id=group_id,
     )
+
+
 def build_action_profile_member(
     member: ActionProfileMemberSpec, p4info: P4InfoHelper
 ) -> p4runtime_pb2.ActionProfileMember:
+    """把 action profile member 编码成 P4Runtime 消息。
+
+    Args:
+        member: member 的 action profile、id、动作与参数。
+        p4info: P4Info 查询器。
+
+    Returns:
+        可直接用于写请求的 ``ActionProfileMember``。
+
+    Raises:
+        ControlPlaneError: action profile 或动作不在 P4Info 中。
+    """
     profile = p4info.action_profile(member.action_profile)
     action = p4info.action(member.action)
     return p4runtime_pb2.ActionProfileMember(
@@ -269,6 +372,18 @@ def build_action_profile_member(
 def build_action_profile_group(
     group: ActionProfileGroupSpec, p4info: P4InfoHelper
 ) -> p4runtime_pb2.ActionProfileGroup:
+    """把 action profile group 编码成 P4Runtime 消息。
+
+    Args:
+        group: group 的 action profile、id、成员与可选最大容量。
+        p4info: P4Info 查询器。
+
+    Returns:
+        可直接用于写请求的 ``ActionProfileGroup``。
+
+    Raises:
+        ControlPlaneError: action profile 不在 P4Info 中。
+    """
     profile = p4info.action_profile(group.action_profile)
     message = p4runtime_pb2.ActionProfileGroup(
         action_profile_id=profile.preamble.id,
@@ -288,12 +403,20 @@ def view_from_action_profile_member(
     message: p4runtime_pb2.ActionProfileMember,
     p4info: P4InfoHelper,
 ) -> ActionProfileMemberView:
+    """把 P4Runtime ``ActionProfileMember`` 解码成视图。
+
+    Args:
+        message: P4Runtime 返回的 member。
+        p4info: P4Info 查询器。
+
+    Returns:
+        action profile 名、member id、动作名与参数。
+
+    Raises:
+        ControlPlaneError: action profile、动作或参数 id 不在 P4Info 中。
+    """
     profile = p4info.action_profile_by_id(message.action_profile_id)
-    action = p4info.action_by_id(message.action.action_id)
-    params: dict[str, Any] = {}
-    for param in message.action.params:
-        definition = p4info.action_param_by_id(action.preamble.id, param.param_id)
-        params[definition.name] = decode_value(param.value, definition.bitwidth)
+    action, params = _decode_action(message.action, p4info)
     return ActionProfileMemberView(
         action_profile=profile.preamble.name,
         member_id=message.member_id,
@@ -306,6 +429,19 @@ def view_from_action_profile_group(
     message: p4runtime_pb2.ActionProfileGroup,
     p4info: P4InfoHelper,
 ) -> ActionProfileGroupView:
+    """把 P4Runtime ``ActionProfileGroup`` 解码成视图。
+
+    Args:
+        message: P4Runtime 返回的 group。
+        p4info: P4Info 查询器。
+
+    Returns:
+        action profile 名、group id、成员与最大容量。
+        ``max_size`` 为 ``0`` 时映射为 ``None``。
+
+    Raises:
+        ControlPlaneError: action profile id 不在 P4Info 中。
+    """
     profile = p4info.action_profile_by_id(message.action_profile_id)
     return ActionProfileGroupView(
         action_profile=profile.preamble.name,
