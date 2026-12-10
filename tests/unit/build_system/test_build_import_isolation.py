@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 HEAVY_MODULES = ("mininet", "grpc", "p4")
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_importing_build_does_not_load_plugins_or_backends() -> None:

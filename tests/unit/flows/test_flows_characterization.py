@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from p4nest.model.errors import FlowError
 from p4nest.flows.config import FlowConfig
+from p4nest.model.errors import FlowError
 
 
 def test_empty_object_has_no_entries():
