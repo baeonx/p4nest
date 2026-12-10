@@ -15,10 +15,10 @@ import argparse
 from .common import add_json_output, add_topology_args
 
 
-def _add_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
+def add_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
     """添加 ``migrate-runtime`` 子命令。"""
     migrate = subparsers.add_parser(
-        "migrate-runtime", help="convert legacy runtime.json to flows.json"
+        "migrate-runtime", help="convert legacy runtime.json"
     )
     migrate.add_argument("--topo", required=True, help="path to topology JSON")
     migrate.add_argument("--workdir", default=None, help="working directory")
@@ -30,13 +30,13 @@ def _add_migrate_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
 
-def _add_validate_parser(subparsers: argparse._SubParsersAction) -> None:
+def add_validate_parser(subparsers: argparse._SubParsersAction) -> None:
     """添加 ``validate`` 子命令。"""
     validate = subparsers.add_parser("validate", help="validate topology JSON")
     add_topology_args(validate)
 
 
-def _add_plugins_parsers(subparsers: argparse._SubParsersAction) -> None:
+def add_plugins_parsers(subparsers: argparse._SubParsersAction) -> None:
     """添加 ``plugins list/show`` 子命令。"""
     plugins = subparsers.add_parser(
         "plugins", help="inspect environment plugins"
@@ -49,17 +49,23 @@ def _add_plugins_parsers(subparsers: argparse._SubParsersAction) -> None:
     add_json_output(plugins_show)
 
 
-def _add_doctor_parser(subparsers: argparse._SubParsersAction) -> None:
+def add_doctor_parser(subparsers: argparse._SubParsersAction) -> None:
     """添加无参数的 ``doctor`` 子命令。"""
     subparsers.add_parser("doctor", help="check runtime dependencies")
 
 
 def add_admin_parsers(subparsers: argparse._SubParsersAction) -> None:
     """按既有顺序添加管理类子命令。"""
-    _add_migrate_parser(subparsers)
-    _add_validate_parser(subparsers)
-    _add_plugins_parsers(subparsers)
-    _add_doctor_parser(subparsers)
+    add_migrate_parser(subparsers)
+    add_validate_parser(subparsers)
+    add_plugins_parsers(subparsers)
+    add_doctor_parser(subparsers)
 
 
-__all__ = ["add_admin_parsers"]
+__all__ = [
+    "add_admin_parsers",
+    "add_doctor_parser",
+    "add_migrate_parser",
+    "add_plugins_parsers",
+    "add_validate_parser",
+]
