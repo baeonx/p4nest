@@ -53,6 +53,7 @@ def run(args: argparse.Namespace) -> int:
             "switch_types": list(manifest.switch_types),
             "capabilities": sorted(manifest.capabilities),
             "required_commands": list(manifest.required_commands),
+            "required_modules": list(manifest.required_modules),
             "description": manifest.description,
         }
         if args.json:
@@ -68,6 +69,10 @@ def run(args: argparse.Namespace) -> int:
         print(
             "required_commands: "
             + (", ".join(payload["required_commands"]) or "-")
+        )
+        print(
+            "required_modules: "
+            + (", ".join(payload["required_modules"]) or "-")
         )
         print(f"description: {payload['description']}")
         return 0

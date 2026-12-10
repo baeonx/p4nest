@@ -47,6 +47,7 @@ MANIFEST = PluginManifest(
         }
     ),
     required_commands=("p4c-bm2-ss", "simple_switch_grpc", "tcpdump", "mnexec"),
+    required_modules=("mininet", "grpc", "p4"),
     description="Mininet + BMv2 环境（迁移期实现）",
 )
 

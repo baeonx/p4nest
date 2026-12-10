@@ -16,8 +16,9 @@ Thread safety:
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from .diagnostics import Diagnostic
 from .errors import PluginContractError
@@ -90,6 +91,7 @@ class PluginManifest:
         switch_types: 插件负责的非空且不重复的 ``switch_type``。
         capabilities: :data:`KNOWN_CAPABILITIES` 的子集。
         required_commands: ``doctor`` 会检查的命令；绝不自动安装。
+        required_modules: ``doctor`` 会检查的 Python 模块；绝不自动安装。
         description: 人类可读摘要。
         provides: 预留给端口级插件；契约 1.0 忽略。
         requires: 预留给插件间依赖；契约 1.0 忽略。
@@ -109,6 +111,7 @@ class PluginManifest:
     switch_types: tuple[str, ...]
     capabilities: frozenset[str]
     required_commands: tuple[str, ...] = ()
+    required_modules: tuple[str, ...] = ()
     description: str = ""
     provides: Mapping[str, str] = field(default_factory=dict)
     requires: Mapping[str, str] = field(default_factory=dict)
@@ -124,9 +127,11 @@ class PluginManifest:
             switch_types = tuple(self.switch_types)
             capabilities = frozenset(self.capabilities)
             required_commands = tuple(self.required_commands)
+            required_modules = tuple(self.required_modules)
         except TypeError as exc:
             raise PluginContractError(
-                "switch_types, capabilities and required_commands must be iterable",
+                "switch_types, capabilities, required_commands and "
+                "required_modules must be iterable",
                 code="invalid-manifest",
             ) from exc
 
@@ -154,6 +159,7 @@ class PluginManifest:
         object.__setattr__(self, "switch_types", switch_types)
         object.__setattr__(self, "capabilities", capabilities)
         object.__setattr__(self, "required_commands", required_commands)
+        object.__setattr__(self, "required_modules", required_modules)
         object.__setattr__(self, "provides", _require_string_map(self.provides, "provides"))
         object.__setattr__(self, "requires", _require_string_map(self.requires, "requires"))
 
@@ -240,7 +246,7 @@ class EnvironmentPlugin(Protocol):
         """
 
     def preflight(
-        self, topology: "Topology", options: Mapping[str, Any]
+        self, topology: Topology, options: Mapping[str, Any]
     ) -> Sequence[Diagnostic]:
         """检查命令、权限与版本，不启动任何东西。
 
@@ -252,16 +258,16 @@ class EnvironmentPlugin(Protocol):
             诊断序列；空序列表示环境看起来可用。
         """
 
-    def compiler(self) -> "Compiler | None":
+    def compiler(self) -> Compiler | None:
         """返回编译端口；未提供时为 None。"""
 
-    def dataplane(self) -> "DataPlane | None":
+    def dataplane(self) -> DataPlane | None:
         """返回数据面端口；未提供时为 None。"""
 
-    def controlplane(self) -> "ControlPlane | None":
+    def controlplane(self) -> ControlPlane | None:
         """返回控制面端口；未提供时为 None。"""
 
-    def probe(self) -> "Probe | None":
+    def probe(self) -> Probe | None:
         """返回探针端口；未提供时为 None。"""
 
 

@@ -26,8 +26,21 @@ def test_minimal_manifest_is_valid() -> None:
     assert result.name == "fake"
     assert result.description == ""
     assert result.required_commands == ()
+    assert result.required_modules == ()
     assert result.provides == {}
     assert result.requires == {}
+
+
+def test_required_modules_is_normalized_to_tuple() -> None:
+    assert manifest(required_modules=["grpc", "p4"]).required_modules == (
+        "grpc",
+        "p4",
+    )
+
+    with pytest.raises(PluginContractError) as excinfo:
+        manifest(required_modules=1)
+
+    assert excinfo.value.code == "invalid-manifest"
 
 
 @pytest.mark.parametrize("field", ["name", "version", "contract_version"])

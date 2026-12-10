@@ -239,6 +239,7 @@ def test_plugins_show_prints_manifest(capsys):
     assert "name: fake" in output
     assert "switch_types: fake" in output
     assert "contract: 1.1" in output
+    assert "required_modules: -" in output
 
 
 def test_plugins_show_rejects_unknown_plugin(capsys):
