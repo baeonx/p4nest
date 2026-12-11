@@ -80,6 +80,41 @@ def _option_port(options: Mapping[str, object], key: str, default: int) -> int:
     return value
 
 
+def _option_optional_port(
+    options: Mapping[str, object], key: str
+) -> int | None:
+    """读取可选的 1..65535 端口选项。"""
+    value = options.get(key)
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 1 <= value <= 65535
+    ):
+        raise NetworkError(
+            f"option {key!r} must be an integer within 1..65535"
+        )
+    return value
+
+
+def _option_priority_queues(
+    options: Mapping[str, object],
+) -> str | None:
+    """读取可选的优先级队列配置。"""
+    value = options.get("priority_queues")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise NetworkError(
+            "option 'priority_queues' must be a string or integer"
+        )
+    text = str(value)
+    if not text.strip():
+        raise NetworkError("option 'priority_queues' must not be empty")
+    return text
+
+
 def _option_executable(options: Mapping[str, object]) -> str:
     """读取并校验 BMv2 可执行文件。"""
     value = options.get("bmv2_exe", DEFAULT_BMV2_EXE)
@@ -88,31 +123,8 @@ def _option_executable(options: Mapping[str, object]) -> str:
     return value
 
 
-def _check_explicit_ports(plan: TopologyPlan) -> set[int]:
-    """收集显式端口并拒绝重复。"""
-    explicit: list[tuple[str, int]] = []
-    for name, switch in plan.topology.switches.items():
-        if switch.grpc_port is not None:
-            explicit.append((f"{name}:grpc_port", switch.grpc_port))
-        if switch.thrift_port is not None:
-            explicit.append((f"{name}:thrift_port", switch.thrift_port))
-    used: set[int] = set()
-    duplicated: set[int] = set()
-    for _, port in explicit:
-        if port in used:
-            duplicated.add(port)
-        used.add(port)
-    if duplicated:
-        raise NetworkError(
-            "duplicate explicit port(s): " + ", ".join(map(str, sorted(duplicated)))
-        )
-    return used
-
-
-def _take_port(explicit: int | None, used: set[int], base: int) -> int:
-    """返回显式端口，或分配下一个空闲端口。"""
-    if explicit is not None:
-        return explicit
+def _take_port(used: set[int], base: int) -> int:
+    """分配下一个空闲端口。"""
     value = base
     while value in used:
         value += 1
@@ -125,15 +137,16 @@ def _take_port(explicit: int | None, used: set[int], base: int) -> int:
 def _resolve_switch_ports(
     plan: TopologyPlan, options: Mapping[str, object]
 ) -> dict[str, tuple[int, int]]:
-    """按显式端口与基准为每台交换机分配 gRPC/Thrift 端口。"""
-    used = _check_explicit_ports(plan)
+    """按插件选项基准为每台交换机分配 gRPC/Thrift 端口。"""
+    used: set[int] = set()
     grpc_base = _option_port(options, "grpc_base", DEFAULT_GRPC_BASE)
     thrift_base = _option_port(options, "thrift_base", DEFAULT_THRIFT_BASE)
     result: dict[str, tuple[int, int]] = {}
-    for name, switch in plan.topology.switches.items():
-        grpc_port = _take_port(switch.grpc_port, used, grpc_base)
-        thrift_port = _take_port(switch.thrift_port, used, thrift_base)
-        result[name] = (grpc_port, thrift_port)
+    for name in plan.topology.switches:
+        result[name] = (
+            _take_port(used, grpc_base),
+            _take_port(used, thrift_base),
+        )
     return result
 
 
@@ -150,6 +163,8 @@ class _PlanTopo(Topo):
         Topo.__init__(self)
         settings = options or {}
         default_executable = _option_executable(settings)
+        cpu_port = _option_optional_port(settings, "cpu_port")
+        priority_queues = _option_priority_queues(settings)
         ports = _resolve_switch_ports(plan, settings)
         for name, switch in plan.switches.items():
             console_log = plan.log_dir / name / "console.log"
@@ -167,8 +182,8 @@ class _PlanTopo(Topo):
                 console_log=console_log,
                 pcap_dump=switch.pcap_dump,
                 log_level="info",
-                cpu_port=switch.cpu_port,
-                priority_queues=switch.priority_queues,
+                cpu_port=cpu_port,
+                priority_queues=priority_queues,
             )
 
         for name, host in plan.topology.hosts.items():

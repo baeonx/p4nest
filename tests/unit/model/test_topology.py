@@ -96,12 +96,7 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         "program": "main.json",
         "p4": "alias.json",
         "p4info": "main.p4info.txtpb",
-        "cpu_port": 255,
-        "priority_queues": 8,
-        "grpc_port": 50051,
-        "thrift_port": 9090,
         "device_id": 3,
-        "cli_input": "commands.txt",
     }
     path = write_topology(tmp_path, payload)
 
@@ -114,12 +109,7 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         program="main.json",
         p4="alias.json",
         p4info="main.p4info.txtpb",
-        cpu_port=255,
-        priority_queues="8",
-        grpc_port=50051,
-        thrift_port=9090,
         device_id=3,
-        cli_input="commands.txt",
     )
 
 
@@ -216,15 +206,6 @@ def test_validate_rejects_unknown_host(tmp_path):
     path = write_topology(tmp_path, payload)
 
     with pytest.raises(TopologyError, match="unknown host"):
-        Topology.from_file(path)
-
-
-def test_validate_rejects_out_of_range_grpc_port(tmp_path):
-    payload = minimal_payload()
-    payload["switches"]["s1"] = {"grpc_port": 70000}
-    path = write_topology(tmp_path, payload)
-
-    with pytest.raises(TopologyError, match="grpc_port out of range"):
         Topology.from_file(path)
 
 
@@ -336,26 +317,6 @@ def test_validate_rejects_unknown_endpoint_kind(tmp_path):
     )
 
     with pytest.raises(TopologyError, match="unknown endpoint kind"):
-        topology.validate()
-
-
-def test_validate_rejects_out_of_range_cpu_port(tmp_path):
-    topology = make_topology(
-        tmp_path,
-        switches={"s1": SwitchSpec(name="s1", cpu_port=70000)},
-    )
-
-    with pytest.raises(TopologyError, match="cpu_port out of range"):
-        topology.validate()
-
-
-def test_validate_rejects_out_of_range_thrift_port(tmp_path):
-    topology = make_topology(
-        tmp_path,
-        switches={"s1": SwitchSpec(name="s1", thrift_port=0)},
-    )
-
-    with pytest.raises(TopologyError, match="thrift_port out of range"):
         topology.validate()
 
 

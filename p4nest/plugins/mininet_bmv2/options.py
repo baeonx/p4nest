@@ -36,6 +36,8 @@ _ALLOWED_OPTIONS = frozenset(
         "grpc_base",
         "thrift_base",
         "device_id_base",
+        "cpu_port",
+        "priority_queues",
     }
 )
 
@@ -85,6 +87,29 @@ def _port(value: object, name: str, default: int) -> int:
     return value
 
 
+def _optional_port(value: object, name: str) -> int | None:
+    """返回可选的 1..65535 端口。"""
+    if value is None:
+        return None
+    return _port(value, name, 1)
+
+
+def _optional_text(value: object, name: str) -> str | None:
+    """把可选的字符串或整数选项归一化为非空文本。"""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise PluginOptionError(
+            f"mininet-bmv2 option {name!r} must be a string or integer"
+        )
+    text = str(value)
+    if not text.strip():
+        raise PluginOptionError(
+            f"mininet-bmv2 option {name!r} must not be empty"
+        )
+    return text
+
+
 def _device_id_base(value: object) -> int:
     """返回非负的 device ID 基准。"""
     if value is None:
@@ -126,6 +151,12 @@ def normalize_options(options: Mapping[str, Any]) -> dict[str, Any]:
         options.get("thrift_base"), "thrift_base", DEFAULT_THRIFT_BASE
     )
     result["device_id_base"] = _device_id_base(options.get("device_id_base"))
+    result["cpu_port"] = _optional_port(
+        options.get("cpu_port"), "cpu_port"
+    )
+    result["priority_queues"] = _optional_text(
+        options.get("priority_queues"), "priority_queues"
+    )
     return result
 
 

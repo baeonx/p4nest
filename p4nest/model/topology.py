@@ -148,12 +148,7 @@ class SwitchSpec:
         program: 预编译 JSON 路径；与 ``p4_source`` 二选一。
         p4: ``program`` 的别名。
         p4info: P4Info 路径。
-        cpu_port: CPU 端口号；需要 packet-in/out 时由拓扑指定。
-        priority_queues: BMv2 优先级队列数量，以文本保存。
-        grpc_port: P4Runtime gRPC 端口；未指定时自动分配。
-        thrift_port: Thrift 端口；未指定时自动分配。
         device_id: P4Runtime device ID；未指定时自动分配。
-        cli_input: 启动后喂给交换机 CLI 的输入文件。
     """
 
     name: str
@@ -162,12 +157,7 @@ class SwitchSpec:
     program: str | None = None
     p4: str | None = None
     p4info: str | None = None
-    cpu_port: int | None = None
-    priority_queues: str | None = None
-    grpc_port: int | None = None
-    thrift_port: int | None = None
     device_id: int | None = None
-    cli_input: str | None = None
 
 
 @dataclass(frozen=True)
@@ -294,12 +284,6 @@ def _validate_switches(switches: Mapping[str, SwitchSpec]) -> list[str]:
             issues.append(
                 f"switch {switch.name}: switch_type must not be empty"
             )
-        if switch.cpu_port is not None and not 1 <= switch.cpu_port <= 65535:
-            issues.append(f"switch {switch.name}: cpu_port out of range")
-        if switch.grpc_port is not None and not 1 <= switch.grpc_port <= 65535:
-            issues.append(f"switch {switch.name}: grpc_port out of range")
-        if switch.thrift_port is not None and not 1 <= switch.thrift_port <= 65535:
-            issues.append(f"switch {switch.name}: thrift_port out of range")
         if switch.device_id is not None and switch.device_id < 0:
             issues.append(f"switch {switch.name}: device_id must be >= 0")
     return issues
@@ -399,14 +383,6 @@ def _parse_switch_spec(name: str, raw: Any, *, source: Path) -> SwitchSpec:
         TopologyError: 字段类型不符，或映射结构非法。
     """
     entry = _require_mapping(raw, f"{source}: switches.{name}")
-    priority_queues = entry.get("priority_queues")
-    if priority_queues is not None and not isinstance(
-        priority_queues, (str, int)
-    ):
-        raise TopologyError(
-            f"{source}: switches.{name}.priority_queues "
-            "must be a string or integer"
-        )
     if "runtime_json" in entry:
         logger.warning(
             "%s: switches.%s.runtime_json is ignored; use "
@@ -429,23 +405,8 @@ def _parse_switch_spec(name: str, raw: Any, *, source: Path) -> SwitchSpec:
         p4info=_optional_str(
             entry.get("p4info"), f"switches.{name}.p4info"
         ),
-        cpu_port=_optional_int(
-            entry.get("cpu_port"), f"switches.{name}.cpu_port"
-        ),
-        priority_queues=(
-            str(priority_queues) if priority_queues is not None else None
-        ),
-        grpc_port=_optional_int(
-            entry.get("grpc_port"), f"switches.{name}.grpc_port"
-        ),
-        thrift_port=_optional_int(
-            entry.get("thrift_port"), f"switches.{name}.thrift_port"
-        ),
         device_id=_optional_int(
             entry.get("device_id"), f"switches.{name}.device_id"
-        ),
-        cli_input=_optional_str(
-            entry.get("cli_input"), f"switches.{name}.cli_input"
         ),
     )
 

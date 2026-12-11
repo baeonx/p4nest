@@ -92,14 +92,6 @@ def test_action_profiles_are_required_by_member_records():
     assert "action_profile" in requirements
 
 
-def test_cpu_port_requires_packet_out():
-    requirements = infer_requirements(
-        topology(switches={"s1": SwitchSpec(name="s1", cpu_port=255)})
-    )
-
-    assert "packet_out" in requirements
-
-
 def test_host_commands_require_host_exec():
     requirements = infer_requirements(
         topology(hosts={"h1": HostSpec(name="h1", ip="10.0.0.1/24", commands=("ip link",))})

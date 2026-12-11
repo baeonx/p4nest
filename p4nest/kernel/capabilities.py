@@ -125,8 +125,6 @@ def _infer_switches(
                 "controlplane",
                 f"switch {name} needs control-plane programming",
             )
-        if getattr(switch, "cpu_port", None) is not None:
-            requirements.need("packet_out", f"switch {name} declares a cpu_port")
     return switch_types
 
 

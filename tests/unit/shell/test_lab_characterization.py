@@ -36,6 +36,8 @@ def test_lab_uses_plugin_backend_defaults(tmp_path):
         "grpc_base": 50051,
         "thrift_base": 9090,
         "device_id_base": 0,
+        "cpu_port": None,
+        "priority_queues": None,
     }
 
 

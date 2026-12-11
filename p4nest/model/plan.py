@@ -69,8 +69,6 @@ class SwitchPlan:
         group: 所属组名。
         log_file: 交换机日志路径。
         pcap_dump: 抓包输出目录。
-        cpu_port: CPU 端口号。
-        priority_queues: 优先级队列配置。
     """
 
     name: str
@@ -80,8 +78,6 @@ class SwitchPlan:
     group: str | None
     log_file: Path
     pcap_dump: Path
-    cpu_port: int | None = None
-    priority_queues: str | None = None
 
     @property
     def program(self) -> Path | None:
@@ -404,8 +400,6 @@ class PlanBuilder:
                 group=group,
                 log_file=log_dir / switch.name / "p4.log",
                 pcap_dump=pcap_dir,
-                cpu_port=switch.cpu_port,
-                priority_queues=switch.priority_queues,
             )
 
         programs = tuple(program_by_key[key] for key in program_keys)

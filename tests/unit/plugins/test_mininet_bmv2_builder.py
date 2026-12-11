@@ -6,9 +6,6 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
-from p4nest.model.errors import NetworkError
 from p4nest.model.plan import ProgramPlan, SwitchPlan, TopologyPlan
 from p4nest.model.topology import HostSpec, SwitchSpec, Topology
 from p4nest.plugins.mininet_bmv2.builder import (
@@ -34,30 +31,30 @@ def make_plan(topology: Topology):
     return SimpleNamespace(topology=topology)
 
 
-def test_ports_start_from_default_bases_and_skip_explicit_ports(tmp_path):
+def test_ports_start_from_default_bases(tmp_path):
     topology = make_topology(
         tmp_path,
         SwitchSpec(name="s1", p4_source="main.p4"),
-        SwitchSpec(name="s2", p4_source="main.p4", grpc_port=60001),
+        SwitchSpec(name="s2", p4_source="main.p4"),
     )
     plan = make_plan(topology)
 
     ports = _resolve_switch_ports(plan, {})
 
-    assert ports == {"s1": (50051, 9090), "s2": (60001, 9091)}
+    assert ports == {"s1": (50051, 9090), "s2": (50052, 9091)}
 
 
 def test_ports_use_plugin_option_bases(tmp_path):
     topology = make_topology(
         tmp_path,
         SwitchSpec(name="s1", p4_source="main.p4"),
-        SwitchSpec(name="s2", p4_source="main.p4", grpc_port=60001),
+        SwitchSpec(name="s2", p4_source="main.p4"),
     )
     plan = make_plan(topology)
 
     ports = _resolve_switch_ports(plan, {"grpc_base": 40000, "thrift_base": 40001})
 
-    assert ports == {"s1": (40000, 40001), "s2": (60001, 40002)}
+    assert ports == {"s1": (40000, 40001), "s2": (40002, 40003)}
 
 
 def test_plan_topo_applies_option_bases(tmp_path):
@@ -72,8 +69,6 @@ def test_plan_topo_applies_option_bases(tmp_path):
             device_id=index,
             log_file=tmp_path / "logs" / name / "p4.log",
             pcap_dump=tmp_path / "pcaps",
-            cpu_port=None,
-            priority_queues=None,
         )
         for index, name in enumerate(topology.switches)
     }
@@ -89,6 +84,8 @@ def test_plan_topo_applies_option_bases(tmp_path):
             "grpc_base": 40000,
             "thrift_base": 40001,
             "bmv2_exe": "/opt/default_switch_grpc",
+            "cpu_port": 255,
+            "priority_queues": 8,
         },
     )
 
@@ -99,6 +96,8 @@ def test_plan_topo_applies_option_bases(tmp_path):
     assert nodes["s2"]["sw_path"] == "/opt/default_switch_grpc"
     assert nodes["s2"]["grpc_port"] == 40002
     assert nodes["s2"]["thrift_port"] == 40003
+    assert nodes["s1"]["cpu_port"] == 255
+    assert nodes["s1"]["priority_queues"] == "8"
 
 
 def test_plan_topo_without_options_uses_plugin_defaults(tmp_path):
@@ -109,8 +108,6 @@ def test_plan_topo_without_options_uses_plugin_defaults(tmp_path):
             device_id=0,
             log_file=tmp_path / "logs" / "s1" / "p4.log",
             pcap_dump=tmp_path / "pcaps",
-            cpu_port=None,
-            priority_queues=None,
         )
     }
     plan = SimpleNamespace(
@@ -125,18 +122,6 @@ def test_plan_topo_without_options_uses_plugin_defaults(tmp_path):
     assert node["sw_path"] == "simple_switch_grpc"
     assert node["grpc_port"] == 50051
     assert node["thrift_port"] == 9090
-
-
-def test_duplicate_explicit_ports_are_rejected(tmp_path):
-    topology = make_topology(
-        tmp_path,
-        SwitchSpec(name="s1", p4_source="main.p4", grpc_port=60001),
-        SwitchSpec(name="s2", p4_source="main.p4", thrift_port=60001),
-    )
-    plan = make_plan(topology)
-
-    with pytest.raises(NetworkError, match="duplicate explicit port"):
-        _resolve_switch_ports(plan, {})
 
 
 class _FakeNet:
