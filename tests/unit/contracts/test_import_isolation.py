@@ -12,14 +12,15 @@ def test_importing_contracts_does_not_load_backends() -> None:
     code = (
         "import sys\n"
         "import p4nest.contracts\n"
-        "loaded = [m for m in %r if m in sys.modules]\n"
+        f"loaded = [m for m in {HEAVY_MODULES!r} if m in sys.modules]\n"
         "assert not loaded, loaded\n"
         "assert 'p4nest.shell.lab' not in sys.modules\n"
-    ) % (HEAVY_MODULES,)
+    )
 
     result = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
+        check=False,
         text=True,
         cwd=REPO_ROOT,
     )
