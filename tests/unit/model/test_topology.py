@@ -96,7 +96,6 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         "program": "main.json",
         "p4": "alias.json",
         "p4info": "main.p4info.txtpb",
-        "bmv2_exe": "/opt/simple_switch_grpc",
         "cpu_port": 255,
         "priority_queues": 8,
         "grpc_port": 50051,
@@ -115,7 +114,6 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         program="main.json",
         p4="alias.json",
         p4info="main.p4info.txtpb",
-        bmv2_exe="/opt/simple_switch_grpc",
         cpu_port=255,
         priority_queues="8",
         grpc_port=50051,
@@ -236,15 +234,6 @@ def test_validate_rejects_negative_device_id(tmp_path):
     path = write_topology(tmp_path, payload)
 
     with pytest.raises(TopologyError, match="device_id must be >= 0"):
-        Topology.from_file(path)
-
-
-def test_validate_rejects_empty_bmv2_exe(tmp_path):
-    payload = minimal_payload()
-    payload["switches"]["s1"] = {"bmv2_exe": "   "}
-    path = write_topology(tmp_path, payload)
-
-    with pytest.raises(TopologyError, match="bmv2_exe must not be empty"):
         Topology.from_file(path)
 
 

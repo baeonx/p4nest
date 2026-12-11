@@ -60,15 +60,11 @@ def test_ports_use_plugin_option_bases(tmp_path):
     assert ports == {"s1": (40000, 40001), "s2": (60001, 40002)}
 
 
-def test_plan_topo_applies_option_bases_and_switch_overrides(tmp_path):
+def test_plan_topo_applies_option_bases(tmp_path):
     topology = make_topology(
         tmp_path,
         SwitchSpec(name="s1", p4_source="main.p4"),
-        SwitchSpec(
-            name="s2",
-            p4_source="main.p4",
-            bmv2_exe="/opt/custom_switch_grpc",
-        ),
+        SwitchSpec(name="s2", p4_source="main.p4"),
     )
     switches = {
         name: SimpleNamespace(
@@ -100,7 +96,7 @@ def test_plan_topo_applies_option_bases_and_switch_overrides(tmp_path):
     assert nodes["s1"]["sw_path"] == "/opt/default_switch_grpc"
     assert nodes["s1"]["grpc_port"] == 40000
     assert nodes["s1"]["thrift_port"] == 40001
-    assert nodes["s2"]["sw_path"] == "/opt/custom_switch_grpc"
+    assert nodes["s2"]["sw_path"] == "/opt/default_switch_grpc"
     assert nodes["s2"]["grpc_port"] == 40002
     assert nodes["s2"]["thrift_port"] == 40003
 

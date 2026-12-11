@@ -153,9 +153,8 @@ class _PlanTopo(Topo):
         ports = _resolve_switch_ports(plan, settings)
         for name, switch in plan.switches.items():
             console_log = plan.log_dir / name / "console.log"
-            spec = plan.topology.switches[name]
             grpc_port, thrift_port = ports[name]
-            executable = spec.bmv2_exe or default_executable
+            executable = default_executable
             self.addSwitch(
                 name,
                 cls=Bmv2Switch,

@@ -148,7 +148,6 @@ class SwitchSpec:
         program: 预编译 JSON 路径；与 ``p4_source`` 二选一。
         p4: ``program`` 的别名。
         p4info: P4Info 路径。
-        bmv2_exe: 覆盖全局 BMv2 可执行文件路径。
         cpu_port: CPU 端口号；需要 packet-in/out 时由拓扑指定。
         priority_queues: BMv2 优先级队列数量，以文本保存。
         grpc_port: P4Runtime gRPC 端口；未指定时自动分配。
@@ -163,7 +162,6 @@ class SwitchSpec:
     program: str | None = None
     p4: str | None = None
     p4info: str | None = None
-    bmv2_exe: str | None = None
     cpu_port: int | None = None
     priority_queues: str | None = None
     grpc_port: int | None = None
@@ -304,8 +302,6 @@ def _validate_switches(switches: Mapping[str, SwitchSpec]) -> list[str]:
             issues.append(f"switch {switch.name}: thrift_port out of range")
         if switch.device_id is not None and switch.device_id < 0:
             issues.append(f"switch {switch.name}: device_id must be >= 0")
-        if switch.bmv2_exe is not None and not switch.bmv2_exe.strip():
-            issues.append(f"switch {switch.name}: bmv2_exe must not be empty")
     return issues
 
 
@@ -432,9 +428,6 @@ def _parse_switch_spec(name: str, raw: Any, *, source: Path) -> SwitchSpec:
         p4=_optional_str(entry.get("p4"), f"switches.{name}.p4"),
         p4info=_optional_str(
             entry.get("p4info"), f"switches.{name}.p4info"
-        ),
-        bmv2_exe=_optional_str(
-            entry.get("bmv2_exe"), f"switches.{name}.bmv2_exe"
         ),
         cpu_port=_optional_int(
             entry.get("cpu_port"), f"switches.{name}.cpu_port"
