@@ -96,7 +96,6 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         "program": "main.json",
         "p4": "alias.json",
         "p4info": "main.p4info.txtpb",
-        "device_id": 3,
     }
     path = write_topology(tmp_path, payload)
 
@@ -109,7 +108,6 @@ def test_from_file_parses_all_switch_fields(tmp_path):
         program="main.json",
         p4="alias.json",
         p4info="main.p4info.txtpb",
-        device_id=3,
     )
 
 
@@ -206,15 +204,6 @@ def test_validate_rejects_unknown_host(tmp_path):
     path = write_topology(tmp_path, payload)
 
     with pytest.raises(TopologyError, match="unknown host"):
-        Topology.from_file(path)
-
-
-def test_validate_rejects_negative_device_id(tmp_path):
-    payload = minimal_payload()
-    payload["switches"]["s1"] = {"device_id": -1}
-    path = write_topology(tmp_path, payload)
-
-    with pytest.raises(TopologyError, match="device_id must be >= 0"):
         Topology.from_file(path)
 
 

@@ -189,20 +189,6 @@ class TopologyPlan:
         return "\n".join(lines)
 
 
-def _check_duplicates(items: list[tuple[str, str, int]], label: str) -> None:
-    """确认同一字段的取值没有重复。"""
-    seen: dict[int, list[str]] = {}
-    for name, field, value in items:
-        seen.setdefault(value, []).append(f"{name}.{field}")
-    conflicts = {value: owners for value, owners in seen.items() if len(owners) > 1}
-    if conflicts:
-        details = "; ".join(
-            f"{value} -> {', '.join(owners)}"
-            for value, owners in sorted(conflicts.items())
-        )
-        raise PlanError(f"duplicate {label} assignments: {details}")
-
-
 def _unique_name(base: str, used: set[str]) -> str:
     """生成当前批次内未占用的程序名。"""
     candidate = base or "program"
@@ -231,7 +217,7 @@ class PlanBuilder:
 
     Invariants:
         - 不修改传入的拓扑。
-        - 单次 ``build`` 内分配的端口与 device ID 唯一。
+        - device ID 从 ``device_id_base`` 起按拓扑顺序连续分配。
 
     Thread safety:
         - 只读自身配置，可由同一线程反复调用。
@@ -303,7 +289,7 @@ class PlanBuilder:
             路径已解析、device ID 已分配的计划。
 
         Raises:
-            PlanError: 覆盖引用未知交换机、device ID 冲突或产物路径非法。
+            PlanError: 覆盖引用未知交换机或产物路径非法。
         """
         topology.validate()
         assignments = dict(assignments or {})
@@ -317,14 +303,6 @@ class PlanBuilder:
         pcap_dir = self._resolve_dir(self.pcap_dir, "pcaps", workdir)
         build_dir = self._resolve_dir(self.build_dir, "build", workdir)
 
-        explicit_devices: list[tuple[str, str, int]] = []
-        for switch in topology.switches.values():
-            if switch.device_id is not None:
-                explicit_devices.append((switch.name, "device_id", switch.device_id))
-
-        _check_duplicates(explicit_devices, "device_id")
-        used_devices = {value for _, _, value in explicit_devices}
-
         pending: list[
             tuple[SwitchSpec, str | None, ProgramPlan | None, int]
         ] = []
@@ -334,10 +312,8 @@ class PlanBuilder:
         program_by_key: dict[tuple[Path | None, Path, Path], ProgramPlan] = {}
         used_names: set[str] = set()
 
-        for switch in topology.switches.values():
-            device_id = self._take_device(
-                switch.device_id, used_devices, self.device_id_base
-            )
+        for index, switch in enumerate(topology.switches.values()):
+            device_id = self.device_id_base + index
 
             override = assignments.get(switch.name)
             source = self._resolve_source(
@@ -588,16 +564,6 @@ class PlanBuilder:
         if not path.is_file():
             raise PlanError(f"{context}: file does not exist: {path}")
 
-    @staticmethod
-    def _take_device(explicit: int | None, used: set[int], base: int) -> int:
-        """返回显式 device ID，或分配下一个空闲 ID。"""
-        if explicit is not None:
-            return explicit
-        value = base
-        while value in used:
-            value += 1
-        used.add(value)
-        return value
 
 __all__ = [
     "PlanBuilder",

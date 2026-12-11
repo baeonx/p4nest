@@ -50,23 +50,6 @@ def _optional_str(value: Any, context: str) -> str | None:
     return value
 
 
-def _optional_int(value: Any, context: str) -> int | None:
-    """把可选字段读成整数，接受十进制字符串，拒绝布尔值。"""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise TopologyError(f"{context} must be an integer, got bool")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        text = value.strip()
-        try:
-            return int(text, 10)
-        except ValueError as exc:
-            raise TopologyError(f"{context} must be an integer, got {value!r}") from exc
-    raise TopologyError(f"{context} must be an integer, got {type(value).__name__}")
-
-
 def _parse_commands(value: Any, context: str) -> tuple[str, ...]:
     """把主机启动命令列表解析成字符串元组。"""
     if value is None:
@@ -148,7 +131,6 @@ class SwitchSpec:
         program: 预编译 JSON 路径；与 ``p4_source`` 二选一。
         p4: ``program`` 的别名。
         p4info: P4Info 路径。
-        device_id: P4Runtime device ID；未指定时自动分配。
     """
 
     name: str
@@ -157,7 +139,6 @@ class SwitchSpec:
     program: str | None = None
     p4: str | None = None
     p4info: str | None = None
-    device_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -284,8 +265,6 @@ def _validate_switches(switches: Mapping[str, SwitchSpec]) -> list[str]:
             issues.append(
                 f"switch {switch.name}: switch_type must not be empty"
             )
-        if switch.device_id is not None and switch.device_id < 0:
-            issues.append(f"switch {switch.name}: device_id must be >= 0")
     return issues
 
 
@@ -404,9 +383,6 @@ def _parse_switch_spec(name: str, raw: Any, *, source: Path) -> SwitchSpec:
         p4=_optional_str(entry.get("p4"), f"switches.{name}.p4"),
         p4info=_optional_str(
             entry.get("p4info"), f"switches.{name}.p4info"
-        ),
-        device_id=_optional_int(
-            entry.get("device_id"), f"switches.{name}.device_id"
         ),
     )
 

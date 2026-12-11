@@ -60,3 +60,33 @@ def test_plan_keeps_explicit_switch_type(tmp_path):
 def test_plan_requires_switch_type_without_default(tmp_path):
     with pytest.raises(PlanError, match="switch_type"):
         build_plan(tmp_path, default_switch_type=None)
+
+
+def test_plan_assigns_device_ids_from_base_in_topology_order(tmp_path):
+    (tmp_path / "main.p4").write_text("// p4\n", encoding="utf-8")
+    switches = {
+        name: SwitchSpec(name=name, p4_source="main.p4")
+        for name in ("s1", "s2", "s3")
+    }
+    topology = Topology(
+        name="t",
+        hosts={"h1": HostSpec(name="h1", ip="10.0.0.1/24")},
+        switches=switches,
+        links=(),
+        source=tmp_path / "topology.json",
+        workdir=tmp_path,
+    )
+    plan = PlanBuilder(
+        workdir=tmp_path,
+        log_dir=tmp_path / "logs",
+        pcap_dir=tmp_path / "pcaps",
+        build_dir=tmp_path / "build",
+        default_switch_type="fake",
+        device_id_base=7,
+    ).build(topology)
+
+    assert [plan.switches[name].device_id for name in ("s1", "s2", "s3")] == [
+        7,
+        8,
+        9,
+    ]
