@@ -33,6 +33,7 @@ from ...contracts.errors import ProbeError
 from ...contracts.probe import CaptureHandle, ProbeContext
 from ...contracts.traffic import CaptureRequest, CaptureResult, Packet
 from ...model.runtime import HostRuntime
+from .commands import InjectCommand, MnexecCommand, TcpdumpCommand
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _INJECT_MODULE = "p4nest.plugins.mininet_bmv2.probe"
@@ -73,56 +74,6 @@ def _parse_captured_count(text: str) -> int:
     """从 tcpdump 摘要中提取抓包数量；找不到时为 0。"""
     match = _PACKET_COUNT_RE.search(text)
     return int(match.group(1)) if match else 0
-
-
-def _tcpdump_command(
-    mnexec: str,
-    pid: int,
-    interface: str,
-    request: CaptureRequest,
-    path: Path,
-) -> list[str]:
-    """构造在主机命名空间内运行的 tcpdump 命令。"""
-    command = [
-        mnexec,
-        "-a",
-        str(pid),
-        "tcpdump",
-        "-i",
-        interface,
-        "-c",
-        str(request.count),
-        "-U",
-        "-Q",
-        "in",
-        "-w",
-        str(path),
-    ]
-    if request.snaplen:
-        command.extend(["-s", str(request.snaplen)])
-    expression = request.filter.expression
-    if expression:
-        command.append(expression)
-    return command
-
-
-def _inject_command(
-    mnexec: str,
-    pid: int,
-    interface: str,
-    packet_file: Path,
-) -> list[str]:
-    """构造在主机命名空间内执行注入模块的命令。"""
-    return [
-        mnexec,
-        "-a",
-        str(pid),
-        sys.executable,
-        "-m",
-        _INJECT_MODULE,
-        interface,
-        str(packet_file),
-    ]
 
 
 def _require_command(name: str, purpose: str) -> str:
@@ -346,7 +297,14 @@ class MininetProbe:
         pid, interface = _require_running(host)
         mnexec = _require_command("mnexec", "cross-process capture")
         path = _capture_path(context, request)
-        command = _tcpdump_command(mnexec, pid, interface, request, path)
+        tcpdump = TcpdumpCommand(
+            interface=interface,
+            count=request.count,
+            output=path,
+            snaplen=request.snaplen,
+            expression=request.filter.expression,
+        ).build()
+        command = MnexecCommand(mnexec, pid, tuple(tcpdump)).build()
         process = _start_capture_process(command)
         return MininetCaptureHandle(request, process, path)
 
@@ -362,11 +320,15 @@ class MininetProbe:
         pid, interface = _require_running(runtime)
         mnexec = _require_command("mnexec", "host injection")
         with _packet_file(packet) as packet_file:
-            _run_injection(
-                _inject_command(mnexec, pid, interface, packet_file),
-                host=host,
-                timeout=timeout,
-            )
+            command = InjectCommand(
+                mnexec=mnexec,
+                python=sys.executable,
+                module=_INJECT_MODULE,
+                pid=pid,
+                interface=interface,
+                packet_file=packet_file,
+            ).build()
+            _run_injection(command, host=host, timeout=timeout)
 
 
 def _inject_packet(interface: str, packet_file: Path) -> None:
