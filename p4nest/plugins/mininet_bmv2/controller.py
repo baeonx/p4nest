@@ -19,7 +19,8 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
@@ -189,6 +190,31 @@ class Bmv2Controller:
         self._dump("StreamMessageRequest", request)
         self._requests.put(request)
 
+    def _new_write_request(self) -> p4runtime.WriteRequest:
+        """构造带 device ID 与 election ID 的写请求。"""
+        request = p4runtime.WriteRequest()
+        request.device_id = self.device_id
+        request.election_id.CopyFrom(
+            _election_id(self.election_id_high, self.election_id_low)
+        )
+        return request
+
+    def _new_read_request(self) -> p4runtime.ReadRequest:
+        """构造带 device ID 的读请求。"""
+        request = p4runtime.ReadRequest()
+        request.device_id = self.device_id
+        return request
+
+    @contextmanager
+    def _rpc_errors(self, operation: str) -> Iterator[None]:
+        """把 gRPC 错误翻译成带上下文的契约错误。"""
+        try:
+            yield
+        except grpc.RpcError as exc:
+            raise ControlPlaneError(
+                f"{self._label()}: {operation}: {rpc_error_text(exc)}"
+            ) from exc
+
     def _wait_arbitration(self, timeout: float) -> None:
         """等待 P4Runtime arbitration 完成。"""
         deadline = time.monotonic() + timeout
@@ -301,20 +327,7 @@ class Bmv2Controller:
                 self._connect_once(remaining)
             except Exception as exc:
                 self._cleanup()
-                if isinstance(exc, ControlPlaneError):
-                    error = exc
-                elif isinstance(exc, grpc.RpcError):
-                    error = ControlPlaneError(
-                        f"{self._label()}: connect failed: {rpc_error_text(exc)}"
-                    )
-                elif isinstance(exc, grpc.FutureTimeoutError):
-                    error = ControlPlaneError(
-                        f"{self._label()}: connection timed out after {self.timeout}s"
-                    )
-                else:
-                    error = ControlPlaneError(
-                        f"{self._label()}: connect failed: {exc}"
-                    )
+                error = self._connect_error(exc)
                 last_error = error
                 if "UNAVAILABLE" not in str(error):
                     raise error from exc
@@ -327,6 +340,20 @@ class Bmv2Controller:
         raise ControlPlaneError(
             f"{self._label()}: connection timed out after {self.timeout}s"
         )
+
+    def _connect_error(self, exc: Exception) -> ControlPlaneError:
+        """把连接异常翻译成契约错误。"""
+        if isinstance(exc, ControlPlaneError):
+            return exc
+        if isinstance(exc, grpc.RpcError):
+            return ControlPlaneError(
+                f"{self._label()}: connect failed: {rpc_error_text(exc)}"
+            )
+        if isinstance(exc, grpc.FutureTimeoutError):
+            return ControlPlaneError(
+                f"{self._label()}: connection timed out after {self.timeout}s"
+            )
+        return ControlPlaneError(f"{self._label()}: connect failed: {exc}")
 
     def _request_iter_for(
         self,
@@ -355,10 +382,16 @@ class Bmv2Controller:
         if self._stub is None:
             raise ControlPlaneError(f"{self._label()}: gRPC stub is not available")
 
+    def _require_stub(self) -> p4runtime_pb2_grpc.P4RuntimeStub:
+        """返回可用 stub；未连接或缺少 stub 时报错。"""
+        self._require_connected()
+        if self._stub is None:
+            raise ControlPlaneError(f"{self._label()}: gRPC stub is not available")
+        return self._stub
+
     def install_pipeline(self, p4info: Path, bmv2_json: Path) -> None:
         """安装 P4Info 与 BMv2 JSON。"""
-        self._require_connected()
-        assert self._stub is not None
+        stub = self._require_stub()
         p4info = Path(p4info)
         bmv2_json = Path(bmv2_json)
         try:
@@ -374,17 +407,17 @@ class Bmv2Controller:
         helper = P4InfoHelper.from_file(p4info)
         request = p4runtime.SetForwardingPipelineConfigRequest()
         request.device_id = self.device_id
-        request.election_id.CopyFrom(_election_id(self.election_id_high, self.election_id_low))
-        request.action = p4runtime.SetForwardingPipelineConfigRequest.VERIFY_AND_COMMIT
+        request.election_id.CopyFrom(
+            _election_id(self.election_id_high, self.election_id_low)
+        )
+        request.action = (
+            p4runtime.SetForwardingPipelineConfigRequest.VERIFY_AND_COMMIT
+        )
         request.config.p4info.CopyFrom(helper.p4info)
         request.config.p4_device_config = device_config
         self._dump("SetForwardingPipelineConfig", request)
-        try:
-            self._stub.SetForwardingPipelineConfig(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: install pipeline failed: {rpc_error_text(exc)}"
-            ) from exc
+        with self._rpc_errors("install pipeline failed"):
+            stub.SetForwardingPipelineConfig(request, timeout=self.timeout)
         self._p4info = helper
 
     def load_p4info(self, p4info: Path) -> None:
@@ -412,11 +445,8 @@ class Bmv2Controller:
         rollback_on_error: bool = True,
     ) -> None:
         """发送一批写请求，可选择失败回滚。"""
-        self._require_connected()
-        assert self._stub is not None
-        request = p4runtime.WriteRequest()
-        request.device_id = self.device_id
-        request.election_id.CopyFrom(_election_id(self.election_id_high, self.election_id_low))
+        stub = self._require_stub()
+        request = self._new_write_request()
         if rollback_on_error:
             request.atomicity = p4runtime.WriteRequest.ROLLBACK_ON_ERROR
         for entry, update_type in prepared:
@@ -424,12 +454,8 @@ class Bmv2Controller:
             update.type = update_type
             update.entity.table_entry.CopyFrom(entry)
         self._dump("WriteRequest", request)
-        try:
-            self._stub.Write(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: table write failed: {rpc_error_text(exc)}"
-            ) from exc
+        with self._rpc_errors("table write failed"):
+            stub.Write(request, timeout=self.timeout)
 
     def write_batch(self, updates: Sequence[TableUpdate]) -> None:
         """按顺序应用一批表项更新。"""
@@ -507,23 +533,14 @@ class Bmv2Controller:
 
     def _write_action_profile_entity(self, entity: Any, update_type: int) -> None:
         """发送 action profile 写请求。"""
-        self._require_connected()
-        assert self._stub is not None
-        request = p4runtime.WriteRequest()
-        request.device_id = self.device_id
-        request.election_id.CopyFrom(
-            _election_id(self.election_id_high, self.election_id_low)
-        )
+        stub = self._require_stub()
+        request = self._new_write_request()
         update = request.updates.add()
         update.type = update_type
         update.entity.CopyFrom(entity)
         self._dump("WriteRequest", request)
-        try:
-            self._stub.Write(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: table write failed: {rpc_error_text(exc)}"
-            ) from exc
+        with self._rpc_errors("table write failed"):
+            stub.Write(request, timeout=self.timeout)
 
     def write_action_profile_member(
         self, member: ActionProfileMemberSpec, update_type: int
@@ -557,78 +574,59 @@ class Bmv2Controller:
         self, action_profile: str | None = None
     ) -> list[ActionProfileMemberView]:
         """读取 member 视图。"""
-        self._require_connected()
-        assert self._stub is not None
-        helper = self.p4info
-        profiles = (
-            [helper.action_profile(action_profile)]
-            if action_profile is not None
-            else list(helper.action_profiles)
+        return self._read_action_profile(
+            action_profile,
+            entity_field="action_profile_member",
+            id_field="member_id",
+            operation="action profile member read failed",
+            view_factory=view_from_action_profile_member,
         )
-        request = p4runtime.ReadRequest()
-        request.device_id = self.device_id
-        for profile in profiles:
-            entity = request.entities.add()
-            entity.action_profile_member.action_profile_id = profile.preamble.id
-        try:
-            responses = self._stub.Read(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: action profile member read failed: {rpc_error_text(exc)}"
-            ) from exc
-        views: dict[tuple[int, int], ActionProfileMemberView] = {}
-        try:
-            for response in responses:
-                for entity in response.entities:
-                    if entity.WhichOneof("entity") != "action_profile_member":
-                        continue
-                    message = entity.action_profile_member
-                    views[(message.action_profile_id, message.member_id)] = (
-                        view_from_action_profile_member(message, helper)
-                    )
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: action profile member read failed: {rpc_error_text(exc)}"
-            ) from exc
-        return list(views.values())
 
     def read_action_profile_groups(
         self, action_profile: str | None = None
     ) -> list[ActionProfileGroupView]:
         """读取 group 视图。"""
-        self._require_connected()
-        assert self._stub is not None
+        return self._read_action_profile(
+            action_profile,
+            entity_field="action_profile_group",
+            id_field="group_id",
+            operation="action profile group read failed",
+            view_factory=view_from_action_profile_group,
+        )
+
+    def _read_action_profile(
+        self,
+        action_profile: str | None,
+        *,
+        entity_field: str,
+        id_field: str,
+        operation: str,
+        view_factory: Callable[[Any, P4InfoHelper], Any],
+    ) -> list[Any]:
+        """读取 action profile 实体，并用给定工厂映射成视图。"""
+        stub = self._require_stub()
         helper = self.p4info
         profiles = (
             [helper.action_profile(action_profile)]
             if action_profile is not None
             else list(helper.action_profiles)
         )
-        request = p4runtime.ReadRequest()
-        request.device_id = self.device_id
+        request = self._new_read_request()
         for profile in profiles:
             entity = request.entities.add()
-            entity.action_profile_group.action_profile_id = profile.preamble.id
-        try:
-            responses = self._stub.Read(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: action profile group read failed: {rpc_error_text(exc)}"
-            ) from exc
-        views: dict[tuple[int, int], ActionProfileGroupView] = {}
-        try:
-            for response in responses:
+            getattr(entity, entity_field).action_profile_id = profile.preamble.id
+        views: dict[tuple[int, int], Any] = {}
+        with self._rpc_errors(operation):
+            for response in stub.Read(request, timeout=self.timeout):
                 for entity in response.entities:
-                    if entity.WhichOneof("entity") != "action_profile_group":
+                    if entity.WhichOneof("entity") != entity_field:
                         continue
-                    message = entity.action_profile_group
-                    views[(message.action_profile_id, message.group_id)] = (
-                        view_from_action_profile_group(message, helper)
+                    message = getattr(entity, entity_field)
+                    key = (
+                        message.action_profile_id,
+                        getattr(message, id_field),
                     )
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: action profile group read failed: {rpc_error_text(exc)}"
-            ) from exc
+                    views[key] = view_factory(message, helper)
         return list(views.values())
 
     def read_members(
@@ -696,8 +694,7 @@ class Bmv2Controller:
 
     def read(self, table: str | None = None) -> list[TableEntryView]:
         """读取表项视图。"""
-        self._require_connected()
-        assert self._stub is not None
+        stub = self._require_stub()
         helper = self.p4info
         if table is not None:
             tables = [helper.table(table)]
@@ -705,30 +702,21 @@ class Bmv2Controller:
             tables = list(helper.tables)
         if not tables:
             return []
-        request = p4runtime.ReadRequest()
-        request.device_id = self.device_id
+        request = self._new_read_request()
         for table_definition in tables:
             entity = request.entities.add()
             entity.table_entry.table_id = table_definition.preamble.id
         self._dump("ReadRequest", request)
-        try:
-            responses = self._stub.Read(request, timeout=self.timeout)
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: table read failed: {rpc_error_text(exc)}"
-            ) from exc
 
         views: list[TableEntryView] = []
-        try:
-            for response in responses:
+        with self._rpc_errors("table read failed"):
+            for response in stub.Read(request, timeout=self.timeout):
                 for entity in response.entities:
                     if entity.WhichOneof("entity") != "table_entry":
                         continue
-                    views.append(view_from_table_entry(entity.table_entry, helper))
-        except grpc.RpcError as exc:
-            raise ControlPlaneError(
-                f"{self._label()}: table read failed: {rpc_error_text(exc)}"
-            ) from exc
+                    views.append(
+                        view_from_table_entry(entity.table_entry, helper)
+                    )
         return views
 
     def close(self) -> None:
