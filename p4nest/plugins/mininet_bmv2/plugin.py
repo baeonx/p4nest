@@ -14,7 +14,7 @@ Thread safety:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from ...contracts.diagnostics import Diagnostic
@@ -67,16 +67,8 @@ class MininetBmv2Plugin:
 
     manifest = MANIFEST
 
-    def __init__(
-        self,
-        *,
-        p4c: str = "p4c-bm2-ss",
-        p4c_args: Sequence[str] = (),
-        timeout: float = 120.0,
-    ) -> None:
-        """保存编译器选项。"""
-        self._p4c = p4c
-        self._p4c_args = tuple(p4c_args)
+    def __init__(self, *, timeout: float = 120.0) -> None:
+        """保存编译超时。"""
         self._timeout = timeout
 
     def validate_options(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -93,11 +85,14 @@ class MininetBmv2Plugin:
         """返回环境诊断；当前不预检。"""
         return ()
 
-    def compiler(self) -> P4Compiler:
-        """返回 BMv2 编译器端口。"""
+    def compiler(
+        self, options: Mapping[str, Any] | None = None
+    ) -> P4Compiler:
+        """返回按插件选项配置的 BMv2 编译器端口。"""
+        selected = options or {}
         return P4Compiler(
-            self._p4c,
-            extra_args=self._p4c_args,
+            str(selected.get("p4c", "p4c-bm2-ss")),
+            extra_args=tuple(selected.get("p4c_args", ())),
             timeout=self._timeout,
         )
 

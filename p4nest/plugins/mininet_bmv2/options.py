@@ -24,11 +24,14 @@ DEFAULT_BMV2_EXE = "simple_switch_grpc"
 DEFAULT_GRPC_BASE = 50051
 DEFAULT_THRIFT_BASE = 9090
 DEFAULT_DEVICE_ID_BASE = 0
+DEFAULT_P4C = "p4c-bm2-ss"
 
 _ALLOWED_OPTIONS = frozenset(
     {
         "log_dir",
         "control_socket",
+        "p4c",
+        "p4c_args",
         "bmv2_exe",
         "grpc_base",
         "thrift_base",
@@ -46,6 +49,25 @@ def _text(value: object, name: str, default: str) -> str:
             f"mininet-bmv2 option {name!r} must be a non-empty string"
         )
     return value
+
+
+def _p4c_args(value: object) -> tuple[str, ...]:
+    """把 ``p4c_args`` 归一化为字符串元组。"""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    try:
+        items = tuple(value)  # type: ignore[arg-type]
+    except TypeError as exc:
+        raise PluginOptionError(
+            "mininet-bmv2 option 'p4c_args' must be a sequence of strings"
+        ) from exc
+    if not all(isinstance(item, str) for item in items):
+        raise PluginOptionError(
+            "mininet-bmv2 option 'p4c_args' must contain strings"
+        )
+    return items
 
 
 def _port(value: object, name: str, default: int) -> int:
@@ -92,6 +114,8 @@ def normalize_options(options: Mapping[str, Any]) -> dict[str, Any]:
             "unknown mininet-bmv2 plugin options: " + ", ".join(unknown)
         )
     result = dict(options)
+    result["p4c"] = _text(options.get("p4c"), "p4c", DEFAULT_P4C)
+    result["p4c_args"] = _p4c_args(options.get("p4c_args"))
     result["bmv2_exe"] = _text(
         options.get("bmv2_exe"), "bmv2_exe", DEFAULT_BMV2_EXE
     )
@@ -109,6 +133,7 @@ __all__ = [
     "DEFAULT_BMV2_EXE",
     "DEFAULT_DEVICE_ID_BASE",
     "DEFAULT_GRPC_BASE",
+    "DEFAULT_P4C",
     "DEFAULT_THRIFT_BASE",
     "normalize_options",
 ]

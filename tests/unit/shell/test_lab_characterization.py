@@ -29,30 +29,36 @@ def make_lab(tmp_path, **options) -> Lab:
 def test_lab_uses_plugin_backend_defaults(tmp_path):
     lab = make_lab(tmp_path)
 
-    assert lab.bmv2_exe == "simple_switch_grpc"
-    assert lab.grpc_base == 50051
-    assert lab.thrift_base == 9090
-    assert lab.device_id_base == 0
+    assert lab.plugin_options == {
+        "p4c": "p4c-bm2-ss",
+        "p4c_args": (),
+        "bmv2_exe": "simple_switch_grpc",
+        "grpc_base": 50051,
+        "thrift_base": 9090,
+        "device_id_base": 0,
+    }
 
 
-def test_lab_keeps_backend_options_from_constructor(tmp_path):
+def test_lab_keeps_backend_options_from_plugin_options(tmp_path):
     lab = make_lab(
         tmp_path,
         build="never",
-        bmv2_exe="/opt/bmv2/simple_switch_grpc",
-        grpc_base=50061,
-        thrift_base=9091,
-        device_id_base=7,
-        p4c_args=("--target", "bmv2"),
+        plugin_options={
+            "bmv2_exe": "/opt/bmv2/simple_switch_grpc",
+            "grpc_base": 50061,
+            "thrift_base": 9091,
+            "device_id_base": 7,
+            "p4c_args": ["--target", "bmv2"],
+        },
         quiet=True,
     )
 
     assert lab.build_mode == "never"
-    assert lab.bmv2_exe == "/opt/bmv2/simple_switch_grpc"
-    assert lab.grpc_base == 50061
-    assert lab.thrift_base == 9091
-    assert lab.device_id_base == 7
-    assert lab.p4c_args == ("--target", "bmv2")
+    assert lab.plugin_options["bmv2_exe"] == "/opt/bmv2/simple_switch_grpc"
+    assert lab.plugin_options["grpc_base"] == 50061
+    assert lab.plugin_options["thrift_base"] == 9091
+    assert lab.plugin_options["device_id_base"] == 7
+    assert lab.plugin_options["p4c_args"] == ("--target", "bmv2")
     assert lab.quiet is True
 
 

@@ -54,7 +54,7 @@ def test_fake_plugin_drives_the_kernel_end_to_end(tmp_path):
         plugin,
     )
 
-    report = BuildManager(plugin.compiler(), mode="always").build(plan)
+    report = BuildManager(plugin.compiler({}), mode="always").build(plan)
     program = plan.programs[0]
     pipeline = PipelineArtifacts(
         kind="fake",

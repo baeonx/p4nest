@@ -161,44 +161,13 @@ def prepare(monkeypatch, tmp_path, **lab_options):
     return lab, plan, network, events
 
 
-def test_legacy_connect_uses_runtime_ports(monkeypatch, tmp_path):
-    lab, _, _, _ = prepare(monkeypatch, tmp_path)
-    lab.start()
-    lab.wait_ready()
-
-    def factory(name, address, device_id, request_dump=None):
-        return FakeController(name, address, device_id, request_dump)
-
-    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.controller.Bmv2Controller", factory)
-
-    lab.connect()
-
-    assert lab.controllers["s1"].address == "127.0.0.1:50051"
-
-
-def test_legacy_start_passes_backend_options_to_builder(monkeypatch, tmp_path):
-    lab, _, network, _ = prepare(monkeypatch, tmp_path)
-    seen = {}
-
-    def factory(plan, **kwargs):
-        seen.update(kwargs)
-        return network
-
-    monkeypatch.setattr("p4nest.plugins.mininet_bmv2.builder.build_network", factory)
-
-    lab.start()
-
-    assert seen["options"]["bmv2_exe"] == lab.bmv2_exe
-    assert seen["options"]["grpc_base"] == lab.grpc_base
-    assert seen["options"]["thrift_base"] == lab.thrift_base
-
-
 def test_up_starts_network_connects_and_installs_pipeline(monkeypatch, tmp_path):
     lab, plan, network, events = prepare(monkeypatch, tmp_path)
 
     lab.up(start_control=False)
 
-    controller = lab.controllers["s1"]
+    channel = lab.controllers["s1"]
+    controller = channel.controller
     assert events[:2] == ["network.start", ("network.wait_ready", 10.0)]
     assert controller.events == ["controller.connect"]
     assert controller.installed == (plan.program.p4info_path, plan.program.json_path)
@@ -280,16 +249,24 @@ def test_up_stops_network_when_connect_fails(monkeypatch, tmp_path):
     assert lab._stopped is True
 
 
-def test_stop_disconnects_controllers_before_stopping_network(monkeypatch, tmp_path):
+def test_stop_closes_channels_before_stopping_network(monkeypatch, tmp_path):
     lab, _, network, events = prepare(monkeypatch, tmp_path)
-    controller = FakeController("s1", "127.0.0.1:50051", 0)
-    lab._controllers = {"s1": controller}
+
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+
+        def close(self) -> None:
+            self.events.append("channel.close")
+
+    channel = FakeChannel()
+    lab._controllers = {"s1": channel}
     lab._network = network
     lab._started = True
 
     lab.stop()
 
-    assert controller.events == ["controller.disconnect"]
+    assert channel.events == ["channel.close"]
     assert events == ["network.stop"]
 
 

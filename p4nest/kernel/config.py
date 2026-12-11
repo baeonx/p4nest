@@ -15,7 +15,6 @@ Thread safety:
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,11 +26,6 @@ from .errors import ConfigurationError
 
 DEFAULT_PLUGIN = "mininet-bmv2"
 BUILD_MODES = frozenset({"auto", "always", "never"})
-LEGACY_OPTION_WARNING = (
-    "backend arguments (p4c, bmv2_exe, grpc_base, thrift_base, device_id_base) "
-    "are deprecated; pass plugin options instead"
-)
-
 
 @dataclass(frozen=True)
 class LabConfig:
@@ -107,45 +101,6 @@ class LabConfig:
         if not isinstance(options, Mapping):
             raise ConfigurationError("plugin options must be a mapping")
         return replace(self, plugin_options=options)
-
-
-def legacy_plugin_options(
-    *,
-    p4c: str | None = None,
-    p4c_args: tuple[str, ...] | None = None,
-    bmv2_exe: str | None = None,
-    grpc_base: int | None = None,
-    thrift_base: int | None = None,
-    device_id_base: int | None = None,
-) -> dict[str, Any]:
-    """把旧后端参数转成插件选项。
-
-    Args:
-        p4c: P4 编译器可执行文件。
-        p4c_args: 追加的编译器参数。
-        bmv2_exe: BMv2 可执行文件。
-        grpc_base: gRPC 基础端口。
-        thrift_base: Thrift 基础端口。
-        device_id_base: 设备 ID 起始值。
-
-    Returns:
-        只包含显式提供值的选项字典。
-
-    Note:
-        只要提供了任一旧参数，就发出 ``DeprecationWarning``。
-    """
-    pairs = (
-        ("p4c", p4c),
-        ("p4c_args", p4c_args),
-        ("bmv2_exe", bmv2_exe),
-        ("grpc_base", grpc_base),
-        ("thrift_base", thrift_base),
-        ("device_id_base", device_id_base),
-    )
-    options = {name: value for name, value in pairs if value is not None}
-    if options:
-        warnings.warn(LEGACY_OPTION_WARNING, DeprecationWarning, stacklevel=2)
-    return options
 
 
 def prepare_plugin_options(

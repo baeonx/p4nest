@@ -1,4 +1,3 @@
-import warnings
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -7,7 +6,6 @@ from p4nest.contracts.errors import PluginOptionError
 from p4nest.kernel.config import (
     DEFAULT_PLUGIN,
     LabConfig,
-    legacy_plugin_options,
     prepare_plugin_options,
 )
 from p4nest.kernel.errors import ConfigurationError
@@ -56,23 +54,6 @@ def test_config_itself_is_frozen():
 
     with pytest.raises(FrozenInstanceError):
         config.plugin = "fake"
-
-
-def test_legacy_options_only_include_values_that_were_provided():
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        options = legacy_plugin_options(p4c="p4c-bm2-ss", grpc_base=50051)
-
-    assert options == {"p4c": "p4c-bm2-ss", "grpc_base": 50051}
-    assert [item.category for item in caught] == [DeprecationWarning]
-
-
-def test_legacy_options_without_values_do_not_warn():
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        assert legacy_plugin_options() == {}
-
-    assert caught == []
 
 
 def test_with_plugin_options_returns_a_new_frozen_config():

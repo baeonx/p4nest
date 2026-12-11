@@ -19,7 +19,7 @@ def test_manifest_capabilities_match_available_ports():
     plugin = MininetBmv2Plugin()
 
     assert "compiler" in MANIFEST.capabilities
-    assert isinstance(plugin.compiler(), P4Compiler)
+    assert isinstance(plugin.compiler({}), P4Compiler)
     assert "dataplane" in MANIFEST.capabilities
     assert isinstance(plugin.dataplane(), MininetDataPlane)
     assert "controlplane" in MANIFEST.capabilities
@@ -52,7 +52,7 @@ def test_preflight_returns_no_diagnostics():
 def test_factories_return_fresh_instances():
     plugin = MininetBmv2Plugin()
 
-    assert plugin.compiler() is not plugin.compiler()
+    assert plugin.compiler({}) is not plugin.compiler({})
     assert plugin.dataplane() is not plugin.dataplane()
     assert plugin.controlplane() is not plugin.controlplane()
     assert plugin.probe() is not plugin.probe()

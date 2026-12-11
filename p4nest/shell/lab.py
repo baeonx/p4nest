@@ -2,11 +2,10 @@
 
 Responsibilities:
     - 选择插件，构建产物，驱动实验内核。
-    - 保留旧 build/start/connect 方法作为 Mininet 兼容路径。
-    - 为内核生成安装产物，并把契约错误翻译成 legacy 异常。
+    - 为内核生成安装产物，并把契约错误翻译成 Lab 既有异常。
 
 Boundaries:
-    - 不直接 import Mininet、gRPC 或 P4Runtime。
+    - 不直接 import 具体后端、gRPC 或 P4Runtime。
     - 不实现编译、网络或表项编码。
 
 Thread safety:
@@ -16,8 +15,7 @@ Thread safety:
 from __future__ import annotations
 
 import logging
-import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 from typing import Self
@@ -57,7 +55,6 @@ logger = logging.getLogger("p4nest.shell.lab")
 
 PathLike = str | Path
 
-
 def artifacts_by_switch(
     plan: TopologyPlan, compiler: Compiler
 ) -> dict[str, PipelineArtifacts]:
@@ -95,7 +92,7 @@ def translate_error(exc: BaseException) -> BaseException:
         exc: 原始异常。
 
     Returns:
-        对应的 legacy 异常；无法识别时原样返回。
+        对应的 Lab 既有异常；无法识别时原样返回。
     """
     if isinstance(exc, ContractCompileError):
         return BuildError(str(exc))
@@ -122,44 +119,21 @@ def _fingerprint(program: ProgramPlan, switch_type: str, compiler: Compiler) -> 
     return compiler.fingerprint(request)
 
 
-def _coerce_p4c_args(value: Sequence[str] | str | None) -> tuple[str, ...]:
-    """把新旧入口的 p4c 参数归一化为字符串元组。"""
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        return (value,)
-    try:
-        items = tuple(value)
-    except TypeError as exc:
-        raise BuildError("p4c_args must be a sequence of strings") from exc
-    if not all(isinstance(item, str) for item in items):
-        raise BuildError("p4c_args must contain strings")
-    return items
-
-
 class Lab:
     """一次实验的门面：选择插件、构建、启动并暴露控制面。
 
     Args:
         topology: 已解析拓扑。
         plugin: 插件名、``EnvironmentPlugin`` 实例，或 None；
-            None 表示默认 ``mininet-bmv2``。
-        plugin_options: 交给插件校验的通用选项；旧后端参数仍可用。
-        p4c: 已弃用的编译器路径；新代码应使用
-            ``plugin_options={"p4c": ...}``。
-        p4c_args: 已弃用的附加编译参数。
-        bmv2_exe: 已弃用的 BMv2 可执行文件。
-        grpc_base: 已弃用的 gRPC 端口基准。
-        thrift_base: 已弃用的 Thrift 端口基准。
-        device_id_base: 已弃用的 device ID 基准。
+            None 表示使用内核默认插件。
+        plugin_options: 交给插件校验的通用选项，包括编译器与后端选项。
 
     Responsibilities:
         - 把拓扑与选项交给计划构建器。
         - 通过插件编译器构建产物，并驱动实验内核。
-        - 保留旧版 build/start/connect 方法作为 Mininet 兼容路径。
 
     Boundaries:
-        - 不直接 import Mininet、gRPC 或 P4Runtime。
+        - 不直接 import 具体后端、gRPC 或 P4Runtime。
         - 不实现编译、网络或表项编码。
 
     Thread safety:
@@ -180,12 +154,6 @@ class Lab:
         build: str = "auto",
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
-        p4c: str | None = None,
-        p4c_args: Sequence[str] = (),
-        bmv2_exe: str | None = None,
-        grpc_base: int | None = None,
-        thrift_base: int | None = None,
-        device_id_base: int | None = None,
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
         quiet: bool = False,
@@ -194,24 +162,7 @@ class Lab:
             raise BuildError(
                 f"invalid build mode {build!r}; expected auto, always, or never"
             )
-        extra_options = dict(plugin_options or {})
-        legacy_p4c = p4c
-        legacy_p4c_args = p4c_args
-        # 只有按名称选择 mininet-bmv2 时，新入口的 p4c 才能配置插件实例。
-        if plugin is None or plugin == "mininet-bmv2":
-            p4c = extra_options.pop("p4c", p4c)
-            p4c_args = extra_options.pop("p4c_args", p4c_args)
-        self._warn_legacy_options(
-            p4c=legacy_p4c,
-            p4c_args=legacy_p4c_args,
-            bmv2_exe=bmv2_exe,
-            grpc_base=grpc_base,
-            thrift_base=thrift_base,
-            device_id_base=device_id_base,
-        )
-        effective_p4c = "p4c-bm2-ss" if p4c is None else p4c
-        if not isinstance(effective_p4c, str) or not effective_p4c.strip():
-            raise BuildError("p4c must be a non-empty string")
+        self._plugin_options = dict(plugin_options or {})
         self.topology = topology
         self.workdir = (
             Path(workdir).expanduser().resolve()
@@ -225,25 +176,10 @@ class Lab:
         self.build_mode = build
         self.build_dir = build_dir
         self.allow_external_outputs = allow_external_outputs
-        self.p4c = effective_p4c
-        self.p4c_args = _coerce_p4c_args(p4c_args)
         self.log_dir = log_dir
         self.pcap_dir = pcap_dir
         self.quiet = quiet
-        self._extra_plugin_options = dict(extra_options)
-        self._plugin = self._resolve_plugin(
-            plugin, p4c=self.p4c, p4c_args=self.p4c_args
-        )
-        self._plugin_options = self._resolve_backend_options(
-            bmv2_exe=bmv2_exe,
-            grpc_base=grpc_base,
-            thrift_base=thrift_base,
-            device_id_base=device_id_base,
-        )
-        self.bmv2_exe = self._plugin_options["bmv2_exe"]
-        self.grpc_base = self._plugin_options["grpc_base"]
-        self.thrift_base = self._plugin_options["thrift_base"]
-        self.device_id_base = self._plugin_options["device_id_base"]
+        self._plugin = self._resolve_plugin(plugin)
 
         self._resolver = PathResolver(self.workdir, topology.source.parent)
         self._switches = SwitchCollection(topology.switches)
@@ -259,75 +195,19 @@ class Lab:
         self._control_socket: Path | None = None
         self._flows_path: Path | None = None
         self._pipelines_installed = False
-        self._ready = False
         self._started = False
         self._stopped = False
         self._kernel: object | None = None
-
-    def _resolve_backend_options(
-        self,
-        *,
-        bmv2_exe: str | None,
-        grpc_base: int | None,
-        thrift_base: int | None,
-        device_id_base: int | None,
-    ) -> dict[str, object]:
-        """把旧后端参数交给插件补默认值。
-
-        Note:
-            插件是这些默认值的唯一来源；``Lab`` 只保留旧参数入口。
-        """
-        from ..plugins.mininet_bmv2.options import normalize_options
-
-        raw = {
-            key: value
-            for key, value in {
-                "bmv2_exe": bmv2_exe,
-                "grpc_base": grpc_base,
-                "thrift_base": thrift_base,
-                "device_id_base": device_id_base,
-            }.items()
-            if value is not None
-        }
-        return normalize_options(raw)
-
-    @staticmethod
-    def _warn_legacy_options(
-        *,
-        p4c: str | None,
-        p4c_args: Sequence[str],
-        bmv2_exe: str | None,
-        grpc_base: int | None,
-        thrift_base: int | None,
-        device_id_base: int | None,
-    ) -> None:
-        """在显式使用旧后端参数时发出弃用警告。"""
-        if not (
-            p4c is not None
-            or p4c_args
-            or bmv2_exe is not None
-            or grpc_base is not None
-            or thrift_base is not None
-            or device_id_base is not None
-        ):
-            return
-        from ..kernel.config import LEGACY_OPTION_WARNING
-
-        warnings.warn(LEGACY_OPTION_WARNING, DeprecationWarning, stacklevel=3)
+        self._handle: object | None = None
 
     @staticmethod
     def _resolve_plugin(
         plugin: str | EnvironmentPlugin | None,
-        *,
-        p4c: str,
-        p4c_args: Sequence[str],
     ) -> EnvironmentPlugin:
         """按名称或实例选择环境插件。
 
         Args:
-            plugin: 插件名、插件实例或 None。
-            p4c: 默认 Mininet 插件使用的编译器。
-            p4c_args: 默认 Mininet 插件的附加编译参数。
+            plugin: 插件名、插件实例或 None；``None`` 使用默认插件。
 
         Returns:
             已通过 manifest/契约校验的插件实例。
@@ -338,18 +218,13 @@ class Lab:
             ConfigurationError: 传入的对象不是 EnvironmentPlugin。
         """
         if plugin is None:
-            from ..plugins.mininet_bmv2 import MininetBmv2Plugin
+            from ..kernel import DEFAULT_PLUGIN, PluginRegistry
 
-            return MininetBmv2Plugin(p4c=p4c, p4c_args=p4c_args)
+            return PluginRegistry().resolve(DEFAULT_PLUGIN)
         if isinstance(plugin, str):
             from ..kernel import PluginRegistry
 
-            resolved = PluginRegistry().resolve(plugin)
-            if resolved.manifest.name == "mininet-bmv2":
-                from ..plugins.mininet_bmv2 import MininetBmv2Plugin
-
-                return MininetBmv2Plugin(p4c=p4c, p4c_args=p4c_args)
-            return resolved
+            return PluginRegistry().resolve(plugin)
         if not isinstance(plugin, EnvironmentPlugin):
             from ..kernel.errors import ConfigurationError
 
@@ -368,6 +243,22 @@ class Lab:
         """返回本次实验使用的插件名。"""
         return self._plugin.manifest.name
 
+    def _validated_plugin_options(self) -> dict[str, object]:
+        """调用插件校验选项，并返回补全默认值的副本。"""
+        validated = self._plugin.validate_options(self._plugin_options)
+        if not isinstance(validated, Mapping):
+            from ..kernel.errors import ConfigurationError
+
+            raise ConfigurationError(
+                "plugin validate_options() must return a mapping"
+            )
+        return dict(validated)
+
+    @property
+    def plugin_options(self) -> Mapping[str, object]:
+        """返回交给插件的有效选项。"""
+        return MappingProxyType(self._validated_plugin_options())
+
     @classmethod
     def from_topology(
         cls,
@@ -384,12 +275,6 @@ class Lab:
         build: str = "auto",
         build_dir: PathLike | None = None,
         allow_external_outputs: bool = False,
-        p4c: str | None = None,
-        p4c_args: Sequence[str] = (),
-        bmv2_exe: str | None = None,
-        grpc_base: int | None = None,
-        thrift_base: int | None = None,
-        device_id_base: int | None = None,
         log_dir: PathLike | None = None,
         pcap_dir: PathLike | None = None,
         quiet: bool = False,
@@ -402,7 +287,6 @@ class Lab:
             name: 覆盖拓扑名。
             plugin: 插件名、插件实例或 None。
             plugin_options: 交给插件校验的通用选项。
-            其余参数保持旧版语义。
 
         Returns:
             新的 ``Lab`` 实例。
@@ -424,12 +308,6 @@ class Lab:
             build=build,
             build_dir=build_dir,
             allow_external_outputs=allow_external_outputs,
-            p4c=p4c,
-            p4c_args=p4c_args,
-            bmv2_exe=bmv2_exe,
-            grpc_base=grpc_base,
-            thrift_base=thrift_base,
-            device_id_base=device_id_base,
             log_dir=log_dir,
             pcap_dir=pcap_dir,
             quiet=quiet,
@@ -455,10 +333,12 @@ class Lab:
 
     @property
     def network(self) -> object | None:
+        """返回后端数据面句柄暴露的网络对象；没有时为 None。"""
         return self._network
 
     @property
     def controllers(self) -> Mapping[str, object]:
+        """返回交换机名到控制通道的映射。"""
         return MappingProxyType(dict(self._controllers))
 
     def create_group(self, name: str) -> SwitchGroup:
@@ -484,15 +364,6 @@ class Lab:
         if self._stopped:
             raise PlanError("cannot modify groups after Lab.stop()")
 
-    def _backend_options(self) -> dict[str, object]:
-        """返回旧后端参数对应的插件选项。"""
-        return {
-            "bmv2_exe": self.bmv2_exe,
-            "grpc_base": self.grpc_base,
-            "thrift_base": self.thrift_base,
-            "device_id_base": self.device_id_base,
-        }
-
     def _make_plan(self) -> TopologyPlan:
         assignments: dict[str, ProgramOverride] = {}
         for group in self._groups.values():
@@ -512,6 +383,9 @@ class Lab:
             if len(manifest.switch_types) == 1
             else None
         )
+        device_id_base = self._validated_plugin_options().get("device_id_base")
+        if not isinstance(device_id_base, int):
+            device_id_base = 0
         builder = PlanBuilder(
             workdir=self.workdir,
             program=self.program,
@@ -520,7 +394,7 @@ class Lab:
             build_dir=self.build_dir,
             allow_external_outputs=self.allow_external_outputs,
             default_switch_type=default_switch_type,
-            device_id_base=self.device_id_base,
+            device_id_base=device_id_base,
             log_dir=self.log_dir,
             pcap_dir=self.pcap_dir,
         )
@@ -595,7 +469,7 @@ class Lab:
         Raises:
             BuildError: 插件没有编译器，但计划包含 P4 程序。
         """
-        compiler = self._plugin.compiler()
+        compiler = self._plugin.compiler(self._validated_plugin_options())
         if compiler is None:
             if plan.programs:
                 raise BuildError(
@@ -617,102 +491,11 @@ class Lab:
         self._dirty = False
         return report
 
-    def start(self) -> None:
-        if self._stopped:
-            raise NetworkError("Lab has already stopped; create a new Lab")
-        if self._started:
-            raise NetworkError("Lab has already started")
-        if self.plugin_name != "mininet-bmv2":
-            raise NetworkError(
-                "Lab.start() is legacy; use Lab.up() with this plugin"
-            )
-        if self._dirty or self._plan is None or not all(self._artifacts_ok(program) for program in self.plan.programs):
-            self.build()
-
-        from ..control.server import default_socket_path
-        from ..flows.config import FlowConfig
-        from ..plugins.mininet_bmv2.builder import build_network
-
-        self._control_socket = default_socket_path(self.plan.log_dir)
-        self._flows_path = None
-        if self.flows is not None and not isinstance(self.flows, FlowConfig):
-            self._flows_path = self._resolve_flow_path(self.flows)
-        options = dict(self._backend_options())
-        options.update(self._extra_plugin_options)
-        self._network = build_network(
-            self.plan,
-            flows_path=self._flows_path,
-            control_socket=self._control_socket,
-            options=options,
-        )
-        self._network.start()
-        self._started = True
-
-    def wait_ready(self, timeout: float = 10.0) -> None:
-        if not self._started or self._network is None:
-            raise NetworkError("Lab.start() must be called before wait_ready()")
-        self._network.wait_ready(timeout)
-        self._ready = True
-
     def _ensure_connected(self) -> None:
         if not self._controllers:
-            raise ControlPlaneError("Lab.connect() must be called first")
+            raise ControlPlaneError("Lab.up() must be called first")
         if not all(controller.connected for controller in self._controllers.values()):
             raise ControlPlaneError("not all controllers are connected")
-
-    def connect(self) -> None:
-        if not self._started or self._network is None:
-            raise NetworkError("Lab.start() must be called before connect()")
-        if not self._ready:
-            raise NetworkError("Lab.wait_ready() must be called before connect()")
-        if self.plugin_name != "mininet-bmv2":
-            raise NetworkError(
-                "Lab.connect() is legacy; use Lab.up() with this plugin"
-            )
-        if self._controllers and all(
-            controller.connected for controller in self._controllers.values()
-        ):
-            return
-
-        from ..plugins.mininet_bmv2.controller import Bmv2Controller
-
-        controllers: dict[str, object] = {}
-        try:
-            for name in self.plan.switches:
-                runtime = self._network.switches[name]
-                controller = Bmv2Controller(
-                    name=name,
-                    address=f"127.0.0.1:{runtime.grpc_port}",
-                    device_id=runtime.device_id,
-                    request_dump=self.plan.log_dir / name / "requests.txt",
-                )
-                controller.connect()
-                controllers[name] = controller
-        except Exception:
-            for controller in controllers.values():
-                try:
-                    controller.disconnect()
-                except Exception:
-                    logger.exception("failed to disconnect controller during rollback")
-            self._controllers = {}
-            raise
-        self._controllers = controllers
-
-    def install_pipelines(self) -> None:
-        self._ensure_connected()
-        if self.plugin_name != "mininet-bmv2":
-            raise NetworkError(
-                "Lab.install_pipelines() is legacy; use Lab.up() with this plugin"
-            )
-        if self._pipelines_installed:
-            raise ControlPlaneError("pipelines are already installed")
-        for name, switch in self.plan.switches.items():
-            program = switch.program_plan
-            if program is None:
-                continue
-            controller = self._controllers[name]
-            controller.install_pipeline(program.p4info_path, program.json_path)
-        self._pipelines_installed = True
 
     def _flow_config(self, flows: object) -> object:
         from ..flows.config import FlowConfig
@@ -725,7 +508,7 @@ class Lab:
     def apply_flows(self, flows: object | None = None) -> None:
         self._ensure_connected()
         if not self._pipelines_installed:
-            raise ControlPlaneError("Lab.install_pipelines() must be called first")
+            raise ControlPlaneError("pipelines are not installed")
         selected = flows if flows is not None else self.flows
         if selected is None:
             return
@@ -737,7 +520,7 @@ class Lab:
     def read_flows(self) -> Mapping[str, object]:
         self._ensure_connected()
         if not self._pipelines_installed:
-            raise ControlPlaneError("Lab.install_pipelines() must be called first")
+            raise ControlPlaneError("pipelines are not installed")
         result: dict[str, object] = {}
         for name, switch in self.plan.switches.items():
             if switch.program_plan is None:
@@ -746,26 +529,27 @@ class Lab:
         return MappingProxyType(result)
 
     def controller(self, name: str) -> object:
+        """返回一台交换机的控制通道。"""
         if name not in self.plan.switches:
             raise PlanError(f"unknown switch: {name}")
         if not self._controllers:
-            raise ControlPlaneError("Lab.connect() must be called first")
+            raise ControlPlaneError("Lab.up() must be called first")
         try:
             return self._controllers[name]
         except KeyError as exc:
-            raise ControlPlaneError(f"controller is not connected: {name}") from exc
+            raise ControlPlaneError(f"control channel is not connected: {name}") from exc
 
     def cli(self) -> None:
-        if self._network is None:
-            raise NetworkError("Lab.start() must be called before cli()")
-        self._network.net.CLI()
+        if self._handle is None:
+            raise NetworkError("Lab.up() must be called before cli()")
+        self._handle.cli()
 
     def start_control(self) -> None:
         if self._control_server is not None:
             return
         self._ensure_connected()
         if not self._pipelines_installed:
-            raise ControlPlaneError("Lab.install_pipelines() must be called first")
+            raise ControlPlaneError("pipelines are not installed")
         if self._control_socket is None:
             from ..control.server import default_socket_path
 
@@ -840,24 +624,17 @@ class Lab:
             prepare_plugin_options,
         )
         from ..model.run import RunStore
-        from ..plugins.mininet_bmv2 import Bmv2Channel
 
         plan = self._make_plan()
         self._plan = plan
         self._dirty = False
-        compiler = self._plugin.compiler()
-        if compiler is None:
-            if plan.programs:
-                raise BuildError(
-                    f"plugin {self.plugin_name!r} does not provide a compiler"
-                )
-            self._report = BuildReport(())
-            artifacts: dict[str, object] = {}
-        else:
-            self._report = BuildManager(
-                compiler, mode=self.build_mode, force=force
-            ).build(plan)
-            artifacts = artifacts_by_switch(plan, compiler)
+        self._report = self._build_report(plan, force=force)
+        compiler = self._plugin.compiler(self._validated_plugin_options())
+        artifacts = (
+            artifacts_by_switch(plan, compiler)
+            if compiler is not None
+            else {}
+        )
 
         self._control_socket = default_socket_path(plan.log_dir)
         self._flows_path = None
@@ -865,11 +642,8 @@ class Lab:
             self._flows_path = self._resolve_flow_path(flows)
 
         plugin = self._plugin
-        plugin_options: dict[str, object] = {}
-        if self.plugin_name == "mininet-bmv2":
-            plugin_options.update(self._backend_options())
-        # 新入口优先于旧后端默认值；核心注入的目录与 socket 最后覆盖。
-        plugin_options.update(self._extra_plugin_options)
+        # 插件负责补默认值；核心注入的目录与 socket 最后覆盖。
+        plugin_options = self._validated_plugin_options()
         plugin_options["log_dir"] = str(plan.log_dir)
         plugin_options["control_socket"] = str(self._control_socket)
         config = LabConfig(
@@ -890,8 +664,7 @@ class Lab:
             plugin_options=plugin_options,
         )
         config = prepare_plugin_options(config, plugin)
-        # run.json 由内核独占写入；Mininet 数据面通过 write_run_json=False
-        # 关闭自己的兼容写入。旧 Lab.start() 仍走 builder 默认写入。
+        # run.json 由内核独占写入；数据面按 request 关闭自己的兼容写入。
         run_store = RunStore(plan.log_dir)
         kernel = ExperimentKernel(
             plugin,
@@ -904,19 +677,12 @@ class Lab:
         kernel.mark_built(self._report, artifacts)
         kernel.start()
         handle = kernel.handle
+        self._handle = handle
         self._network = getattr(handle, "network", None)
         self._started = True
         kernel.wait_ready()
-        self._ready = True
         kernel.connect()
-        self._controllers = {
-            name: (
-                channel.controller
-                if isinstance(channel, Bmv2Channel)
-                else channel
-            )
-            for name, channel in kernel.channels.items()
-        }
+        self._controllers = dict(kernel.channels)
         kernel.install()
         self._pipelines_installed = True
 
@@ -994,18 +760,16 @@ class Lab:
             self._kernel = None
             self._controllers = {}
             self._pipelines_installed = False
-            self._ready = False
             self._started = False
         else:
-            for name, controller in list(self._controllers.items()):
+            for name, channel in list(self._controllers.items()):
                 try:
-                    controller.disconnect()
+                    channel.close()
                 except Exception as exc:
                     errors.append(exc)
-                    logger.exception("failed to disconnect controller %s", name)
+                    logger.exception("failed to close control channel %s", name)
             self._controllers = {}
             self._pipelines_installed = False
-            self._ready = False
             self._started = False
             if self._network is not None:
                 try:

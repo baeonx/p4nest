@@ -78,8 +78,10 @@ class FakePlugin:
         """返回环境诊断；假环境没有外部依赖。"""
         return ()
 
-    def compiler(self) -> FakeCompiler:
-        """返回假编译器。"""
+    def compiler(
+        self, options: Mapping[str, Any] | None = None
+    ) -> FakeCompiler:
+        """返回假编译器；忽略插件选项。"""
         return FakeCompiler()
 
     def dataplane(self) -> FakeDataPlane:

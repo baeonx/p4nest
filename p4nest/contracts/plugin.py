@@ -258,8 +258,15 @@ class EnvironmentPlugin(Protocol):
             诊断序列；空序列表示环境看起来可用。
         """
 
-    def compiler(self) -> Compiler | None:
-        """返回编译端口；未提供时为 None。"""
+    def compiler(
+        self, options: Mapping[str, Any] | None = None
+    ) -> Compiler | None:
+        """返回编译端口；未提供时为 None。
+
+        Args:
+            options: 已经 ``validate_options`` 归一化的插件选项；
+                ``None`` 表示使用插件默认值。
+        """
 
     def dataplane(self) -> DataPlane | None:
         """返回数据面端口；未提供时为 None。"""

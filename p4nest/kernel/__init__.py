@@ -24,7 +24,6 @@ from .capabilities import (
 from .config import (
     DEFAULT_PLUGIN,
     LabConfig,
-    legacy_plugin_options,
     prepare_plugin_options,
 )
 from .errors import (
@@ -61,7 +60,6 @@ __all__ = [
     "ensure_capabilities",
     "ensure_switch_types",
     "infer_requirements",
-    "legacy_plugin_options",
     "negotiate",
     "prepare_plugin_options",
     "run_status",

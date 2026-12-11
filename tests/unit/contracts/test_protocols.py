@@ -32,7 +32,7 @@ class FakePlugin:
     def preflight(self, topology: object, options: object) -> list[object]:
         return []
 
-    def compiler(self) -> None:
+    def compiler(self, options: object) -> None:
         return None
 
     def dataplane(self) -> None:

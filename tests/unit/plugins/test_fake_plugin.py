@@ -45,7 +45,7 @@ def test_validate_options_rejects_unknown_keys():
 def test_factories_return_fresh_ports():
     instance = plugin()
 
-    assert isinstance(instance.compiler(), FakeCompiler)
+    assert isinstance(instance.compiler({}), FakeCompiler)
     assert isinstance(instance.dataplane(), FakeDataPlane)
     assert isinstance(instance.controlplane(), FakeControlPlane)
     assert instance.probe() is None

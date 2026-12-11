@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import warnings
 
 import pytest
 
 from p4nest.flows.config import FlowConfig
 from p4nest.kernel.errors import ConfigurationError
-from p4nest.model.errors import NetworkError, PlanError
+from p4nest.model.errors import PlanError
 from p4nest.model.run import RunStore
 from p4nest.model.table import TableEntrySpec
 from p4nest.model.topology import Topology
@@ -46,11 +48,51 @@ def test_plugin_name_resolves_through_the_registry(tmp_path):
     assert isinstance(lab.plugin, FakePlugin)
 
 
+def test_fake_plugin_does_not_load_mininet_backend_options(tmp_path):
+    code = (
+        "import sys\n"
+        "from p4nest.model.topology import HostSpec, SwitchSpec, Topology\n"
+        "from p4nest.shell.lab import Lab\n"
+        "topology = Topology(\n"
+        "    name='t',\n"
+        "    hosts={'h1': HostSpec(name='h1', ip='10.0.0.1/24')},\n"
+        "    switches={'s1': SwitchSpec(name='s1')},\n"
+        "    links=(),\n"
+        "    source=sys.argv[1],\n"
+        "    workdir=sys.argv[2],\n"
+        ")\n"
+        "Lab(topology, plugin='fake')\n"
+        "loaded = [\n"
+        "    name for name in sys.modules\n"
+        "    if name.startswith('p4nest.plugins.mininet_bmv2')\n"
+        "]\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            code,
+            str(tmp_path / "topology.json"),
+            str(tmp_path),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_explicit_mininet_plugin_keeps_compiler_options(tmp_path):
-    lab = Lab(write_topology(tmp_path), plugin="mininet-bmv2", p4c="/opt/p4c")
+    lab = Lab(
+        write_topology(tmp_path),
+        plugin="mininet-bmv2",
+        plugin_options={"p4c": "/opt/p4c"},
+    )
 
     assert lab.plugin_name == "mininet-bmv2"
-    assert lab.plugin.compiler().executable == "/opt/p4c"
+    assert lab.plugin.compiler(lab.plugin_options).executable == "/opt/p4c"
 
 
 def test_plugin_options_can_configure_the_mininet_compiler(tmp_path):
@@ -60,13 +102,13 @@ def test_plugin_options_can_configure_the_mininet_compiler(tmp_path):
         plugin_options={"p4c": "/opt/p4c", "p4c_args": ["-O2"]},
     )
 
-    assert lab.p4c == "/opt/p4c"
-    assert lab.p4c_args == ("-O2",)
-    assert lab.plugin.compiler().executable == "/opt/p4c"
+    assert lab.plugin_options["p4c"] == "/opt/p4c"
+    assert lab.plugin_options["p4c_args"] == ("-O2",)
+    assert lab.plugin.compiler(lab.plugin_options).executable == "/opt/p4c"
 
 
-def test_legacy_backend_arguments_emit_a_deprecation_warning(tmp_path):
-    with pytest.warns(DeprecationWarning, match="deprecated"):
+def test_legacy_backend_arguments_are_rejected(tmp_path):
+    with pytest.raises(TypeError):
         Lab(write_topology(tmp_path), grpc_base=60001)
 
 
@@ -165,10 +207,3 @@ def test_fake_plugin_runs_lab_up_and_writes_run_json(tmp_path):
     assert record.contract_version == "1.1"
     assert record.switches["s1"]["control"]["kind"] == "fake"
     assert record.hosts["h1"]["ip"] == "10.0.0.1/24"
-
-
-def test_legacy_start_is_rejected_for_non_mininet_plugins(tmp_path):
-    lab = Lab(write_topology(tmp_path), plugin="fake")
-
-    with pytest.raises(NetworkError, match="legacy"):
-        lab.start()
