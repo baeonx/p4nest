@@ -135,6 +135,27 @@ def test_install_pipeline_builds_config_and_caches_helper(tmp_path):
     assert controller.p4info.table("ipv4_lpm").preamble.id == 1
 
 
+def test_install_pipeline_rejects_empty_device_config(tmp_path):
+    controller = make_controller(FakeStub())
+    p4info_path = write_p4info(tmp_path)
+    json_path = tmp_path / "main.json"
+    json_path.write_bytes(b"")
+
+    with pytest.raises(ControlPlaneError, match="BMv2 JSON is empty"):
+        controller.install_pipeline(p4info_path, json_path)
+
+
+def test_install_pipeline_translates_p4info_parse_error(tmp_path):
+    controller = make_controller(FakeStub())
+    p4info_path = tmp_path / "broken.p4info"
+    p4info_path.write_text("not a p4info", encoding="utf-8")
+    json_path = tmp_path / "main.json"
+    json_path.write_bytes(b'{"program":"main"}')
+
+    with pytest.raises(ControlPlaneError, match="cannot parse P4Info"):
+        controller.install_pipeline(p4info_path, json_path)
+
+
 def test_write_default_action_uses_modify():
     stub = FakeStub()
     controller = make_controller(stub)

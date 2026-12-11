@@ -25,6 +25,7 @@ from typing import Any, Protocol, Self
 
 import grpc
 from p4.v1 import p4runtime_pb2 as p4runtime
+from p4.v1 import p4runtime_pb2_grpc
 
 from ...model.errors import ControlPlaneError
 from ...model.runtime import ControlEndpoint
@@ -185,19 +186,35 @@ class Bmv2Controller:
     def install_pipeline(self, p4info: Path, bmv2_json: Path) -> None:
         """安装 P4Info 与 BMv2 JSON。"""
         stub = self._session.require_stub()
-        p4info = Path(p4info)
-        bmv2_json = Path(bmv2_json)
+        device_config = self._load_device_config(bmv2_json)
+        helper = self._load_pipeline_p4info(p4info)
+        request = self._build_pipeline_config_request(helper, device_config)
+        self._send_pipeline_config(stub, request)
+        self._p4info = helper
+
+    def _load_device_config(self, path: Path) -> bytes:
+        """读取 BMv2 JSON，并把文件错误与空文件翻译成契约错误。"""
+        path = Path(path)
         try:
-            device_config = bmv2_json.read_bytes()
+            device_config = path.read_bytes()
         except OSError as exc:
             raise ControlPlaneError(
-                f"{self._label()}: cannot read BMv2 JSON {bmv2_json}: {exc}"
+                f"{self._label()}: cannot read BMv2 JSON {path}: {exc}"
             ) from exc
         if not device_config:
             raise ControlPlaneError(
-                f"{self._label()}: BMv2 JSON is empty: {bmv2_json}"
+                f"{self._label()}: BMv2 JSON is empty: {path}"
             )
-        helper = P4InfoHelper.from_file(p4info)
+        return device_config
+
+    def _load_pipeline_p4info(self, path: Path) -> P4InfoHelper:
+        """解析 pipeline 使用的 P4Info 文件。"""
+        return P4InfoHelper.from_file(Path(path))
+
+    def _build_pipeline_config_request(
+        self, helper: P4InfoHelper, device_config: bytes
+    ) -> p4runtime.SetForwardingPipelineConfigRequest:
+        """构造 pipeline 安装请求。"""
         request = p4runtime.SetForwardingPipelineConfigRequest()
         request.device_id = self.device_id
         request.election_id.CopyFrom(
@@ -208,10 +225,17 @@ class Bmv2Controller:
         )
         request.config.p4info.CopyFrom(helper.p4info)
         request.config.p4_device_config = device_config
+        return request
+
+    def _send_pipeline_config(
+        self,
+        stub: p4runtime_pb2_grpc.P4RuntimeStub,
+        request: p4runtime.SetForwardingPipelineConfigRequest,
+    ) -> None:
+        """转储并发送 pipeline 请求；RPC 错误统一翻译。"""
         self._session.dump("SetForwardingPipelineConfig", request)
         with self._rpc_errors("install pipeline failed"):
             stub.SetForwardingPipelineConfig(request, timeout=self.timeout)
-        self._p4info = helper
 
     def load_p4info(self, p4info: Path) -> None:
         """加载并保存 P4Info helper。"""
