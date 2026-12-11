@@ -1,11 +1,12 @@
 """BMv2 控制器：mininet-bmv2 插件的 P4Runtime 客户端实现。
 
 Responsibilities:
-    - 建立 gRPC 流、完成 arbitration，并安装 pipeline。
+    - 通过 gRPC 传输安装 pipeline，并保存 P4Info。
     - 把 ``model.table`` DTO 编码成 P4Runtime 请求。
     - 读取表项与 action profile，并把后端错误翻译成契约错误。
 
 Boundaries:
+    - 连接、流与 arbitration 生命周期委托给 ``transport.GrpcSession``。
     - 不解析 ``flows.json``、不维护事务日志；这些属于核心服务。
     - 只在控制面工厂内部导入；模块导入会加载 gRPC 与 P4Runtime。
 
@@ -15,10 +16,7 @@ Thread safety:
 
 from __future__ import annotations
 
-import logging
-import queue
 import threading
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,7 +25,6 @@ from typing import Any, Protocol, Self
 
 import grpc
 from p4.v1 import p4runtime_pb2 as p4runtime
-from p4.v1 import p4runtime_pb2_grpc
 
 from ...model.errors import ControlPlaneError
 from ...model.runtime import ControlEndpoint
@@ -47,9 +44,8 @@ from .entries import (
     view_from_table_entry,
 )
 from .p4info import P4InfoHelper
-from .rpc_errors import rpc_error_text, status_error_text
-
-logger = logging.getLogger("p4nest.plugins.mininet_bmv2.controller")
+from .rpc_errors import rpc_error_text
+from .transport import GrpcSession, election_id
 
 
 class SwitchController(Protocol):
@@ -72,14 +68,6 @@ class SwitchController(Protocol):
 
     def read(self, table: str | None = None) -> list[TableEntryView]:
         """读取表项视图。"""
-
-
-def _election_id(high: int = 0, low: int = 1) -> p4runtime.Uint128:
-    """构造 P4Runtime election ID。"""
-    election = p4runtime.Uint128()
-    election.high = high
-    election.low = low
-    return election
 
 
 class Bmv2Controller:
@@ -114,22 +102,22 @@ class Bmv2Controller:
         if self.election_id_high < 0 or self.election_id_low < 0:
             raise ControlPlaneError("election_id fields must be >= 0")
 
-        self._channel: grpc.Channel | None = None
-        self._stub: p4runtime_pb2_grpc.P4RuntimeStub | None = None
-        self._stream: Any = None
-        self._requests: queue.Queue[p4runtime.StreamMessageRequest | None] | None = None
-        self._responses: queue.Queue[Any] | None = None
-        self._reader_thread: threading.Thread | None = None
-        self._closed = True
-        self._connected = False
+        self._session = GrpcSession(
+            label=self._label(),
+            address=self.address,
+            device_id=self.device_id,
+            request_dump=self.request_dump,
+            timeout=self.timeout,
+            election_id_high=self.election_id_high,
+            election_id_low=self.election_id_low,
+        )
         self._p4info: P4InfoHelper | None = None
-        self._dump_lock = threading.Lock()
         self._write_lock = threading.Lock()
 
     @property
     def connected(self) -> bool:
         """返回 gRPC 是否已连接。"""
-        return self._connected
+        return self._session.connected
 
     @property
     def endpoint(self) -> ControlEndpoint:
@@ -156,46 +144,12 @@ class Bmv2Controller:
             f"{self.name} ({self.address}, device_id={self.device_id})"
         )
 
-    def _dump(self, kind: str, message: Any) -> None:
-        """把请求写入调试文件；未配置时忽略。"""
-        if self.request_dump is None:
-            return
-        try:
-            self.request_dump.parent.mkdir(parents=True, exist_ok=True)
-            with self._dump_lock, self.request_dump.open(
-                "a", encoding="utf-8"
-            ) as handle:
-                handle.write(f"=== {kind} ===\n{message}\n")
-        except OSError as exc:
-            logger.warning("%s: cannot write request dump: %s", self._label(), exc)
-
-    def _reader(self) -> None:
-        """后台读取流响应并放入队列。"""
-        responses = self._responses
-        if responses is None:
-            return
-        try:
-            assert self._stream is not None
-            for response in self._stream:
-                which = response.WhichOneof("update")
-                if which in ("arbitration", "error"):
-                    responses.put(response)
-        except Exception as exc:  # noqa: BLE001 - 把读取线程异常交给等待方
-            if not self._closed:
-                responses.put(exc)
-
-    def _send_stream(self, request: p4runtime.StreamMessageRequest) -> None:
-        """把请求写入 gRPC 流并记录转储。"""
-        assert self._requests is not None
-        self._dump("StreamMessageRequest", request)
-        self._requests.put(request)
-
     def _new_write_request(self) -> p4runtime.WriteRequest:
         """构造带 device ID 与 election ID 的写请求。"""
         request = p4runtime.WriteRequest()
         request.device_id = self.device_id
         request.election_id.CopyFrom(
-            _election_id(self.election_id_high, self.election_id_low)
+            election_id(self.election_id_high, self.election_id_low)
         )
         return request
 
@@ -215,183 +169,22 @@ class Bmv2Controller:
                 f"{self._label()}: {operation}: {rpc_error_text(exc)}"
             ) from exc
 
-    def _wait_arbitration(self, timeout: float) -> None:
-        """等待 P4Runtime arbitration 完成。"""
-        deadline = time.monotonic() + timeout
-        assert self._responses is not None
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ControlPlaneError(
-                    f"{self._label()}: arbitration timed out after {timeout}s"
-                )
-            try:
-                response = self._responses.get(timeout=remaining)
-            except queue.Empty as exc:
-                raise ControlPlaneError(
-                    f"{self._label()}: arbitration timed out after {timeout}s"
-                ) from exc
-            if isinstance(response, Exception):
-                if isinstance(response, grpc.RpcError):
-                    raise ControlPlaneError(
-                        f"{self._label()}: {rpc_error_text(response)}"
-                    ) from response
-                raise ControlPlaneError(
-                    f"{self._label()}: stream failed: {response}"
-                ) from response
-            which = response.WhichOneof("update")
-            if which == "error":
-                raise ControlPlaneError(
-                    f"{self._label()}: arbitration error: "
-                    f"{status_error_text(response.error)}"
-                )
-            if which == "arbitration":
-                status = response.arbitration.status
-                if status.code != 0:
-                    raise ControlPlaneError(
-                        f"{self._label()}: arbitration rejected: "
-                        f"{status_error_text(status)}"
-                    )
-                return
-
-    def _cleanup(self) -> None:
-        """关闭流、请求队列与 gRPC 通道。"""
-        self._connected = False
-        self._closed = True
-        requests = self._requests
-        if requests is not None:
-            try:
-                requests.put_nowait(None)
-            except Exception:
-                logger.debug(
-                    "%s: failed to stop request queue", self._label(), exc_info=True
-                )
-        stream = self._stream
-        if stream is not None:
-            try:
-                stream.cancel()
-            except Exception:
-                logger.debug(
-                    "%s: failed to cancel stream", self._label(), exc_info=True
-                )
-        channel = self._channel
-        if channel is not None:
-            channel.close()
-        thread = self._reader_thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=1.0)
-        self._stream = None
-        self._channel = None
-        self._stub = None
-        self._reader_thread = None
-        self._requests = None
-        self._responses = None
-        self._p4info = None
-
-    def _connect_once(self, timeout: float) -> None:
-        """建立一次 gRPC 连接与流。"""
-        self._closed = False
-        channel = grpc.insecure_channel(self.address)
-        self._channel = channel
-        grpc.channel_ready_future(channel).result(timeout=timeout)
-        stub = p4runtime_pb2_grpc.P4RuntimeStub(channel)
-        requests: queue.Queue[p4runtime.StreamMessageRequest | None] = queue.Queue()
-        responses: queue.Queue[Any] = queue.Queue()
-        stream = stub.StreamChannel(self._request_iter_for(requests, responses))
-        self._stub = stub
-        self._requests = requests
-        self._responses = responses
-        self._stream = stream
-        self._reader_thread = threading.Thread(
-            target=self._reader, name=f"p4nest-{self.name}", daemon=True
-        )
-        self._reader_thread.start()
-
-        request = p4runtime.StreamMessageRequest()
-        request.arbitration.device_id = self.device_id
-        request.arbitration.election_id.CopyFrom(_election_id(self.election_id_high, self.election_id_low))
-        self._send_stream(request)
-        self._wait_arbitration(timeout)
-
     def connect(self) -> None:
         """连接交换机并完成 arbitration；已连接时返回。"""
-        if self._connected:
-            return
-        deadline = time.monotonic() + self.timeout
-        last_error: ControlPlaneError | None = None
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                self._connect_once(remaining)
-            except Exception as exc:
-                self._cleanup()
-                error = self._connect_error(exc)
-                last_error = error
-                if "UNAVAILABLE" not in str(error):
-                    raise error from exc
-                time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
-                continue
-            self._connected = True
-            return
-        if last_error is not None:
-            raise last_error
-        raise ControlPlaneError(
-            f"{self._label()}: connection timed out after {self.timeout}s"
-        )
-
-    def _connect_error(self, exc: Exception) -> ControlPlaneError:
-        """把连接异常翻译成契约错误。"""
-        if isinstance(exc, ControlPlaneError):
-            return exc
-        if isinstance(exc, grpc.RpcError):
-            return ControlPlaneError(
-                f"{self._label()}: connect failed: {rpc_error_text(exc)}"
-            )
-        if isinstance(exc, grpc.FutureTimeoutError):
-            return ControlPlaneError(
-                f"{self._label()}: connection timed out after {self.timeout}s"
-            )
-        return ControlPlaneError(f"{self._label()}: connect failed: {exc}")
-
-    def _request_iter_for(
-        self,
-        requests: queue.Queue[p4runtime.StreamMessageRequest | None],
-        responses: queue.Queue[Any],
-    ) -> Iterator[p4runtime.StreamMessageRequest]:
-        """返回供 gRPC 流消费的请求迭代器。"""
-        while True:
-            request = requests.get()
-            if request is None:
-                return
-            yield request
+        try:
+            self._session.connect()
+        except Exception:
+            self._p4info = None
+            raise
 
     def disconnect(self) -> None:
         """断开连接并清理资源；幂等。"""
-        if self._channel is None and self._stream is None:
-            self._connected = False
-            self._p4info = None
-            return
-        self._cleanup()
-
-    def _require_connected(self) -> None:
-        """未连接时抛出 ``ControlPlaneError``。"""
-        if not self._connected:
-            raise ControlPlaneError(f"{self._label()}: controller is not connected")
-        if self._stub is None:
-            raise ControlPlaneError(f"{self._label()}: gRPC stub is not available")
-
-    def _require_stub(self) -> p4runtime_pb2_grpc.P4RuntimeStub:
-        """返回可用 stub；未连接或缺少 stub 时报错。"""
-        self._require_connected()
-        if self._stub is None:
-            raise ControlPlaneError(f"{self._label()}: gRPC stub is not available")
-        return self._stub
+        self._session.disconnect()
+        self._p4info = None
 
     def install_pipeline(self, p4info: Path, bmv2_json: Path) -> None:
         """安装 P4Info 与 BMv2 JSON。"""
-        stub = self._require_stub()
+        stub = self._session.require_stub()
         p4info = Path(p4info)
         bmv2_json = Path(bmv2_json)
         try:
@@ -408,28 +201,28 @@ class Bmv2Controller:
         request = p4runtime.SetForwardingPipelineConfigRequest()
         request.device_id = self.device_id
         request.election_id.CopyFrom(
-            _election_id(self.election_id_high, self.election_id_low)
+            election_id(self.election_id_high, self.election_id_low)
         )
         request.action = (
             p4runtime.SetForwardingPipelineConfigRequest.VERIFY_AND_COMMIT
         )
         request.config.p4info.CopyFrom(helper.p4info)
         request.config.p4_device_config = device_config
-        self._dump("SetForwardingPipelineConfig", request)
+        self._session.dump("SetForwardingPipelineConfig", request)
         with self._rpc_errors("install pipeline failed"):
             stub.SetForwardingPipelineConfig(request, timeout=self.timeout)
         self._p4info = helper
 
     def load_p4info(self, p4info: Path) -> None:
         """加载并保存 P4Info helper。"""
-        self._require_connected()
+        self._session.require_connected()
         self._p4info = P4InfoHelper.from_file(Path(p4info))
 
     def _prepare_entry(
         self, entry: TableEntrySpec, *, for_delete: bool = False
     ) -> p4runtime.TableEntry:
         """把表项编码成 P4Runtime TableEntry。"""
-        self._require_connected()
+        self._session.require_connected()
         return build_table_entry(entry, self.p4info, for_delete=for_delete)
 
     def _write_prepared(
@@ -445,7 +238,7 @@ class Bmv2Controller:
         rollback_on_error: bool = True,
     ) -> None:
         """发送一批写请求，可选择失败回滚。"""
-        stub = self._require_stub()
+        stub = self._session.require_stub()
         request = self._new_write_request()
         if rollback_on_error:
             request.atomicity = p4runtime.WriteRequest.ROLLBACK_ON_ERROR
@@ -453,7 +246,7 @@ class Bmv2Controller:
             update = request.updates.add()
             update.type = update_type
             update.entity.table_entry.CopyFrom(entry)
-        self._dump("WriteRequest", request)
+        self._session.dump("WriteRequest", request)
         with self._rpc_errors("table write failed"):
             stub.Write(request, timeout=self.timeout)
 
@@ -533,26 +326,49 @@ class Bmv2Controller:
 
     def _write_action_profile_entity(self, entity: Any, update_type: int) -> None:
         """发送 action profile 写请求。"""
-        stub = self._require_stub()
+        stub = self._session.require_stub()
         request = self._new_write_request()
         update = request.updates.add()
         update.type = update_type
         update.entity.CopyFrom(entity)
-        self._dump("WriteRequest", request)
+        self._session.dump("WriteRequest", request)
         with self._rpc_errors("table write failed"):
             stub.Write(request, timeout=self.timeout)
+
+    @staticmethod
+    def _action_profile_entity(
+        message: Any,
+        *,
+        field: str,
+        delete_fields: Sequence[str],
+        for_delete: bool,
+        conditional_fields: Sequence[str] = (),
+    ) -> p4runtime.Entity:
+        """构造 member/group 写实体；删除时只带标识字段。"""
+        entity = p4runtime.Entity()
+        target = getattr(entity, field)
+        if not for_delete:
+            target.CopyFrom(message)
+            return entity
+        for name in delete_fields:
+            setattr(target, name, getattr(message, name))
+        for name in conditional_fields:
+            value = getattr(message, name)
+            if value:
+                setattr(target, name, value)
+        return entity
 
     def write_action_profile_member(
         self, member: ActionProfileMemberSpec, update_type: int
     ) -> None:
         """插入、修改或删除 member。"""
         message = build_action_profile_member(member, self.p4info)
-        entity = p4runtime.Entity()
-        if update_type == p4runtime.Update.DELETE:
-            entity.action_profile_member.action_profile_id = message.action_profile_id
-            entity.action_profile_member.member_id = message.member_id
-        else:
-            entity.action_profile_member.CopyFrom(message)
+        entity = self._action_profile_entity(
+            message,
+            field="action_profile_member",
+            delete_fields=("action_profile_id", "member_id"),
+            for_delete=update_type == p4runtime.Update.DELETE,
+        )
         self._write_action_profile_entity(entity, update_type)
 
     def write_action_profile_group(
@@ -560,14 +376,13 @@ class Bmv2Controller:
     ) -> None:
         """插入、修改或删除 group。"""
         message = build_action_profile_group(group, self.p4info)
-        entity = p4runtime.Entity()
-        if update_type == p4runtime.Update.DELETE:
-            entity.action_profile_group.action_profile_id = message.action_profile_id
-            entity.action_profile_group.group_id = message.group_id
-            if message.max_size:
-                entity.action_profile_group.max_size = message.max_size
-        else:
-            entity.action_profile_group.CopyFrom(message)
+        entity = self._action_profile_entity(
+            message,
+            field="action_profile_group",
+            delete_fields=("action_profile_id", "group_id"),
+            conditional_fields=("max_size",),
+            for_delete=update_type == p4runtime.Update.DELETE,
+        )
         self._write_action_profile_entity(entity, update_type)
 
     def read_action_profile_members(
@@ -604,7 +419,7 @@ class Bmv2Controller:
         view_factory: Callable[[Any, P4InfoHelper], Any],
     ) -> list[Any]:
         """读取 action profile 实体，并用给定工厂映射成视图。"""
-        stub = self._require_stub()
+        stub = self._session.require_stub()
         helper = self.p4info
         profiles = (
             [helper.action_profile(action_profile)]
@@ -648,7 +463,7 @@ class Bmv2Controller:
         metadata: Mapping[int, bytes] | None = None,
     ) -> None:
         """通过 packet-out 流发送报文。"""
-        self._require_connected()
+        self._session.require_connected()
         if not isinstance(payload, (bytes, bytearray)) or not payload:
             raise ControlPlaneError("packet payload must be non-empty bytes")
         request = p4runtime.StreamMessageRequest()
@@ -659,7 +474,7 @@ class Bmv2Controller:
             if not isinstance(value, (bytes, bytearray)):
                 raise ControlPlaneError("PacketOut metadata value must be bytes")
             request.packet.metadata.add(metadata_id=metadata_id, value=bytes(value))
-        self._send_stream(request)
+        self._session.send_stream(request)
 
     def write(self, entry: TableEntrySpec) -> None:
         """插入或更新一条表项。"""
@@ -694,7 +509,7 @@ class Bmv2Controller:
 
     def read(self, table: str | None = None) -> list[TableEntryView]:
         """读取表项视图。"""
-        stub = self._require_stub()
+        stub = self._session.require_stub()
         helper = self.p4info
         if table is not None:
             tables = [helper.table(table)]
@@ -706,7 +521,7 @@ class Bmv2Controller:
         for table_definition in tables:
             entity = request.entities.add()
             entity.table_entry.table_id = table_definition.preamble.id
-        self._dump("ReadRequest", request)
+        self._session.dump("ReadRequest", request)
 
         views: list[TableEntryView] = []
         with self._rpc_errors("table read failed"):

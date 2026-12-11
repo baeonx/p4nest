@@ -105,8 +105,8 @@ def make_controller(stub: FakeStub | None = None) -> Bmv2Controller:
         "127.0.0.1:50051",
         3,
     )
-    controller._connected = True
-    controller._stub = stub if stub is not None else FakeStub()
+    controller._session._connected = True
+    controller._session._stub = stub if stub is not None else FakeStub()
     controller._p4info = p4info()
     return controller
 
@@ -288,6 +288,47 @@ def test_write_member_upserts_existing_member():
     assert stub.write_requests[0].updates[0].type == p4runtime.Update.MODIFY
 
 
+def test_delete_member_sends_only_identity_fields():
+    stub = FakeStub()
+    controller = make_controller(stub)
+
+    controller.delete_member(
+        ActionProfileMemberSpec(
+            action_profile="ecmp",
+            member_id=5,
+            action="forward",
+            params={"port": 1},
+        )
+    )
+
+    update = stub.write_requests[0].updates[0]
+    assert update.type == p4runtime.Update.DELETE
+    assert update.entity.WhichOneof("entity") == "action_profile_member"
+    assert update.entity.action_profile_member.action_profile_id == 20
+    assert update.entity.action_profile_member.member_id == 5
+
+
+def test_delete_group_keeps_max_size_identity():
+    stub = FakeStub()
+    controller = make_controller(stub)
+
+    controller.delete_group(
+        ActionProfileGroupSpec(
+            action_profile="ecmp",
+            group_id=7,
+            members=(GroupMember(member_id=5, weight=1),),
+            max_size=8,
+        )
+    )
+
+    update = stub.write_requests[0].updates[0]
+    assert update.type == p4runtime.Update.DELETE
+    assert update.entity.WhichOneof("entity") == "action_profile_group"
+    assert update.entity.action_profile_group.action_profile_id == 20
+    assert update.entity.action_profile_group.group_id == 7
+    assert update.entity.action_profile_group.max_size == 8
+
+
 def test_write_group_inserts_when_missing():
     stub = FakeStub()
     controller = make_controller(stub)
@@ -348,14 +389,39 @@ def test_errors_are_translated_with_context(operation, method, message, tmp_path
 
 def test_send_packet_records_stream_request():
     controller = make_controller()
-    controller._requests = queue.Queue()
+    controller._session._requests = queue.Queue()
 
     controller.send_packet(b"\x01\x02", metadata={7: b"\x03"})
 
-    request = controller._requests.get_nowait()
+    request = controller._session._requests.get_nowait()
     assert request.packet.payload == b"\x01\x02"
     assert request.packet.metadata[0].metadata_id == 7
     assert request.packet.metadata[0].value == b"\x03"
+
+
+def test_disconnect_clears_cached_p4info():
+    controller = make_controller()
+
+    controller.disconnect()
+
+    with pytest.raises(ControlPlaneError, match="pipeline is not installed"):
+        _ = controller.p4info
+
+
+def test_connect_failure_clears_cached_p4info(monkeypatch):
+    controller = make_controller()
+
+    def fail() -> None:
+        """模拟连接失败。"""
+        raise ControlPlaneError("connect failed")
+
+    monkeypatch.setattr(controller._session, "connect", fail)
+
+    with pytest.raises(ControlPlaneError, match="connect failed"):
+        controller.connect()
+
+    with pytest.raises(ControlPlaneError, match="pipeline is not installed"):
+        _ = controller.p4info
 
 
 def test_disconnected_controller_rejects_writes():
