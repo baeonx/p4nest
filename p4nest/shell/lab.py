@@ -20,6 +20,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
+from typing import Self
 
 from ..build import BuildManager, BuildReport
 from ..contracts.compiler import Compiler, CompileRequest, PipelineArtifacts
@@ -579,22 +580,38 @@ class Lab:
     def preflight(self) -> None:
         self._preflight(self.flows)
 
-    def build(self, *, force: bool = False) -> BuildReport:
-        self._ensure_buildable()
-        plan = self._make_plan()
+    def _build_report(
+        self, plan: TopologyPlan, *, force: bool
+    ) -> BuildReport:
+        """按计划构建产物；插件无编译器且无程序时返回空报告。
+
+        Args:
+            plan: 已生成的拓扑计划。
+            force: 是否强制重新构建。
+
+        Returns:
+            本次构建报告。
+
+        Raises:
+            BuildError: 插件没有编译器，但计划包含 P4 程序。
+        """
         compiler = self._plugin.compiler()
         if compiler is None:
             if plan.programs:
                 raise BuildError(
                     f"plugin {self.plugin_name!r} does not provide a compiler"
                 )
-            report = BuildReport(())
-        else:
-            report = BuildManager(
-                compiler,
-                mode=self.build_mode,
-                force=force,
-            ).build(plan)
+            return BuildReport(())
+        return BuildManager(
+            compiler,
+            mode=self.build_mode,
+            force=force,
+        ).build(plan)
+
+    def build(self, *, force: bool = False) -> BuildReport:
+        self._ensure_buildable()
+        plan = self._make_plan()
+        report = self._build_report(plan, force=force)
         self._plan = plan
         self._report = report
         self._dirty = False
@@ -1004,7 +1021,7 @@ class Lab:
                 + "; ".join(str(error) for error in errors)
             ) from errors[0]
 
-    def __enter__(self) -> Lab:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
