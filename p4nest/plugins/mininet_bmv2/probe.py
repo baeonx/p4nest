@@ -24,7 +24,8 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from ...contracts.diagnostics import Diagnostic
@@ -34,8 +35,11 @@ from ...contracts.traffic import CaptureRequest, CaptureResult, Packet
 from ...model.runtime import HostRuntime
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_INJECT_MODULE = "p4nest.plugins.mininet_bmv2.probe"
+_REQUIRED_COMMANDS = ("mnexec", "tcpdump")
 _STARTUP_GRACE_SECONDS = 0.2
 _STOP_GRACE_SECONDS = 2.0
+_CAPTURE_ID_LENGTH = 8
 _PACKET_COUNT_RE = re.compile(r"(\d+)\s+packets?\s+captured")
 
 
@@ -63,6 +67,148 @@ def _require_running(host: HostRuntime) -> tuple[int, str]:
             code="host-interface-missing",
         )
     return host.pid, host.interface
+
+
+def _parse_captured_count(text: str) -> int:
+    """从 tcpdump 摘要中提取抓包数量；找不到时为 0。"""
+    match = _PACKET_COUNT_RE.search(text)
+    return int(match.group(1)) if match else 0
+
+
+def _tcpdump_command(
+    mnexec: str,
+    pid: int,
+    interface: str,
+    request: CaptureRequest,
+    path: Path,
+) -> list[str]:
+    """构造在主机命名空间内运行的 tcpdump 命令。"""
+    command = [
+        mnexec,
+        "-a",
+        str(pid),
+        "tcpdump",
+        "-i",
+        interface,
+        "-c",
+        str(request.count),
+        "-U",
+        "-Q",
+        "in",
+        "-w",
+        str(path),
+    ]
+    if request.snaplen:
+        command.extend(["-s", str(request.snaplen)])
+    expression = request.filter.expression
+    if expression:
+        command.append(expression)
+    return command
+
+
+def _inject_command(
+    mnexec: str,
+    pid: int,
+    interface: str,
+    packet_file: Path,
+) -> list[str]:
+    """构造在主机命名空间内执行注入模块的命令。"""
+    return [
+        mnexec,
+        "-a",
+        str(pid),
+        sys.executable,
+        "-m",
+        _INJECT_MODULE,
+        interface,
+        str(packet_file),
+    ]
+
+
+def _require_command(name: str, purpose: str) -> str:
+    """返回命令路径；缺失时抛出 ``ProbeError``。"""
+    path = shutil.which(name)
+    if path is None:
+        raise ProbeError(
+            f"{name} is required for {purpose}",
+            code="missing-command",
+        )
+    return path
+
+
+def _capture_path(context: ProbeContext, request: CaptureRequest) -> Path:
+    """返回 pcap 路径，并确保父目录存在。"""
+    path = request.pcap_path
+    if path is None:
+        name = uuid.uuid4().hex[:_CAPTURE_ID_LENGTH]
+        path = Path(context.pcap_dir) / f"capture-{name}.pcap"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _start_capture_process(command: list[str]) -> subprocess.Popen[bytes]:
+    """启动 tcpdump，并拒绝启动后立即退出的进程。"""
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        raise ProbeError(
+            f"cannot start tcpdump: {exc}",
+            code="capture-failed",
+        ) from exc
+    time.sleep(_STARTUP_GRACE_SECONDS)
+    if process.poll() is not None:
+        stderr = process.stderr
+        error = stderr.read() if stderr is not None else b""
+        text = (error or b"").decode("utf-8", "replace").strip()
+        raise ProbeError(
+            f"tcpdump failed to start: {text}",
+            code="capture-failed",
+        )
+    return process
+
+
+@contextmanager
+def _packet_file(packet: Packet) -> Iterator[Path]:
+    """把报文写入临时文件，并在离开上下文时删除。"""
+    with tempfile.NamedTemporaryFile(
+        prefix="p4nest-packet-", delete=False
+    ) as tmp:
+        tmp.write(packet.raw)
+        packet_file = Path(tmp.name)
+    try:
+        yield packet_file
+    finally:
+        packet_file.unlink(missing_ok=True)
+
+
+def _run_injection(
+    command: list[str], *, host: str, timeout: float
+) -> None:
+    """执行注入命令，并翻译超时与非零退出。"""
+    try:
+        result = subprocess.run(
+            command,
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ProbeError(
+            f"host injection timed out on {host}",
+            code="inject-timeout",
+            retryable=True,
+        ) from exc
+    if result.returncode != 0:
+        details = (result.stderr or b"").decode("utf-8", "replace").strip()
+        raise ProbeError(
+            f"host injection failed on {host}: {details}",
+            code="inject-failed",
+        )
 
 
 class MininetCaptureHandle:
@@ -118,8 +264,7 @@ class MininetCaptureHandle:
                 errors.append(f"tcpdump exited {process.returncode}: {text}")
 
         text = (stderr or b"").decode("utf-8", "replace")
-        match = _PACKET_COUNT_RE.search(text)
-        received = int(match.group(1)) if match else 0
+        received = _parse_captured_count(text)
         log_path = self._write_log(text)
         result = CaptureResult(
             pcap_path=self._path if self._path.exists() else None,
@@ -155,7 +300,7 @@ class MininetProbe:
     def check(self, context: ProbeContext) -> Sequence[Diagnostic]:
         """检查命令、主机 pid 与接口，不启动任何进程。"""
         diagnostics: list[Diagnostic] = []
-        for command in ("mnexec", "tcpdump"):
+        for command in _REQUIRED_COMMANDS:
             if shutil.which(command) is None:
                 diagnostics.append(
                     Diagnostic(
@@ -199,57 +344,10 @@ class MininetProbe:
         """
         host = _host(context, request.host)
         pid, interface = _require_running(host)
-        mnexec = shutil.which("mnexec")
-        if mnexec is None:
-            raise ProbeError(
-                "mnexec is required for cross-process capture",
-                code="missing-command",
-            )
-        path = request.pcap_path
-        if path is None:
-            name = uuid.uuid4().hex[:8]
-            path = Path(context.pcap_dir) / f"capture-{name}.pcap"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        command = [
-            mnexec,
-            "-a",
-            str(pid),
-            "tcpdump",
-            "-i",
-            interface,
-            "-c",
-            str(request.count),
-            "-U",
-            "-Q",
-            "in",
-            "-w",
-            str(path),
-        ]
-        if request.snaplen:
-            command.extend(["-s", str(request.snaplen)])
-        expression = request.filter.expression
-        if expression:
-            command.append(expression)
-        try:
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-            )
-        except OSError as exc:
-            raise ProbeError(
-                f"cannot start tcpdump: {exc}",
-                code="capture-failed",
-            ) from exc
-        time.sleep(_STARTUP_GRACE_SECONDS)
-        if process.poll() is not None:
-            stderr = process.stderr
-            error = stderr.read() if stderr is not None else b""
-            text = (error or b"").decode("utf-8", "replace").strip()
-            raise ProbeError(
-                f"tcpdump failed to start: {text}",
-                code="capture-failed",
-            )
+        mnexec = _require_command("mnexec", "cross-process capture")
+        path = _capture_path(context, request)
+        command = _tcpdump_command(mnexec, pid, interface, request, path)
+        process = _start_capture_process(command)
         return MininetCaptureHandle(request, process, path)
 
     def send_from_host(
@@ -262,48 +360,12 @@ class MininetProbe:
         """
         runtime = _host(context, host)
         pid, interface = _require_running(runtime)
-        mnexec = shutil.which("mnexec")
-        if mnexec is None:
-            raise ProbeError(
-                "mnexec is required for host injection",
-                code="missing-command",
-            )
-        with tempfile.NamedTemporaryFile(
-            prefix="p4nest-packet-", delete=False
-        ) as tmp:
-            tmp.write(packet.raw)
-            packet_file = Path(tmp.name)
-        try:
-            try:
-                result = subprocess.run(
-                    [
-                        mnexec,
-                        "-a",
-                        str(pid),
-                        sys.executable,
-                        "-m",
-                        "p4nest.plugins.mininet_bmv2.probe",
-                        interface,
-                        str(packet_file),
-                    ],
-                    cwd=str(_REPO_ROOT),
-                    capture_output=True,
-                    check=False,
-                    timeout=timeout,
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise ProbeError(
-                    f"host injection timed out on {host}",
-                    code="inject-timeout",
-                    retryable=True,
-                ) from exc
-        finally:
-            packet_file.unlink(missing_ok=True)
-        if result.returncode != 0:
-            details = (result.stderr or b"").decode("utf-8", "replace").strip()
-            raise ProbeError(
-                f"host injection failed on {host}: {details}",
-                code="inject-failed",
+        mnexec = _require_command("mnexec", "host injection")
+        with _packet_file(packet) as packet_file:
+            _run_injection(
+                _inject_command(mnexec, pid, interface, packet_file),
+                host=host,
+                timeout=timeout,
             )
 
 
