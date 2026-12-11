@@ -1,28 +1,11 @@
-import json
+"""build / run / validate 命令与参数映射。"""
+
+from __future__ import annotations
 
 import pytest
+from _helpers import FakeLab, minimal_payload, write_topology
 
-from p4nest import __version__
 from p4nest.cli import _build_parser, main
-
-
-def test_version_flag_prints_version(capsys):
-    with pytest.raises(SystemExit) as raised:
-        _build_parser().parse_args(["--version"])
-
-    assert raised.value.code == 0
-    assert capsys.readouterr().out.strip() == f"p4nest {__version__}"
-
-
-def test_help_includes_description_and_examples(capsys):
-    with pytest.raises(SystemExit) as raised:
-        _build_parser().parse_args(["--help"])
-
-    output = capsys.readouterr().out
-    assert raised.value.code == 0
-    assert "P4 network emulation and switch toolkit." in output
-    assert "Examples:" in output
-    assert "COMMAND" in output
 
 
 def test_run_parser_accepts_control():
@@ -35,33 +18,6 @@ def test_run_parser_control_is_opt_in():
     args = _build_parser().parse_args(["run", "--topo", "topology.json"])
 
     assert args.control is False
-
-
-def write_topology(tmp_path, payload):
-    path = tmp_path / "topology.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return path
-
-
-def minimal_payload():
-    return {
-        "name": "t",
-        "hosts": {"h1": {"ip": "10.0.0.1/24"}},
-        "switches": {"s1": {}},
-        "links": [["h1", "s1-p1"]],
-    }
-
-
-def test_main_without_command_prints_help_and_returns_two(capsys):
-    assert main([]) == 2
-    assert "usage: p4nest" in capsys.readouterr().out
-
-
-def test_main_rejects_unknown_command(capsys):
-    with pytest.raises(SystemExit) as raised:
-        main(["bogus"])
-
-    assert raised.value.code == 2
 
 
 def test_validate_prints_topology_summary(tmp_path, capsys):
@@ -120,26 +76,13 @@ def test_run_parser_accepts_plugin_and_options():
     assert args.plugin_opt == ["bmv2_exe=/opt/simple_switch_grpc"]
 
 
-class _FakeReport:
-    def summary(self) -> str:
-        return "fake report"
-
-
-class _FakeLab:
-    def build(self, *, force: bool = False):
-        return _FakeReport()
-
-    def run(self, **kwargs):
-        return None
-
-
 def test_cli_maps_plugin_and_options_to_lab(monkeypatch):
     captured = {}
 
     def from_topology(path, **kwargs):
         captured["path"] = path
         captured.update(kwargs)
-        return _FakeLab()
+        return FakeLab()
 
     monkeypatch.setattr("p4nest.cli.commands.lab.Lab.from_topology", from_topology)
 
@@ -176,7 +119,7 @@ def test_cli_maps_p4c_plugin_option_to_lab(monkeypatch):
 
     def from_topology(path, **kwargs):
         captured.update(kwargs)
-        return _FakeLab()
+        return FakeLab()
 
     monkeypatch.setattr("p4nest.cli.commands.lab.Lab.from_topology", from_topology)
 
@@ -215,81 +158,3 @@ def test_cli_rejects_removed_backend_flags(legacy_args):
         )
 
     assert raised.value.code == 2
-
-
-def test_plugins_list_prints_builtin_names(capsys):
-    assert main(["plugins", "list"]) == 0
-    output = capsys.readouterr().out
-
-    assert "mininet-bmv2" in output
-    assert "fake" in output
-
-
-def test_plugins_list_supports_json(capsys):
-    assert main(["plugins", "list", "--json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-
-    assert {item["name"] for item in payload} == {"fake", "mininet-bmv2"}
-
-
-def test_plugins_show_prints_manifest(capsys):
-    assert main(["plugins", "show", "fake"]) == 0
-    output = capsys.readouterr().out
-
-    assert "name: fake" in output
-    assert "switch_types: fake" in output
-    assert "contract: 1.1" in output
-    assert "required_modules: -" in output
-
-
-def test_plugins_show_rejects_unknown_plugin(capsys):
-    assert main(["plugins", "show", "missing"]) == 1
-    assert "unknown plugin 'missing'" in capsys.readouterr().err
-
-
-def write_run_json(tmp_path):
-    path = tmp_path / "run.json"
-    path.write_text(
-        json.dumps(
-            {
-                "status": "started",
-                "control_socket": "/tmp/control.sock",
-                "flows_path": "/tmp/flows.json",
-                "switches": {
-                    "s1": {
-                        "grpc_port": 50051,
-                        "device_id": 0,
-                        "p4info_path": "/tmp/s1.p4info.txtpb",
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
-
-
-def test_switch_list_prints_run_json_fields(tmp_path, capsys):
-    run = write_run_json(tmp_path)
-
-    assert main(["switch", "list", "--run", str(run)]) == 0
-    output = capsys.readouterr().out
-
-    assert "status: started" in output
-    assert "control_socket: /tmp/control.sock" in output
-    assert "s1: grpc=50051 device_id=0 p4info=/tmp/s1.p4info.txtpb" in output
-
-
-def test_switch_list_supports_json(tmp_path, capsys):
-    run = write_run_json(tmp_path)
-
-    assert main(["switch", "list", "--run", str(run), "--json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-
-    assert payload["status"] == "started"
-    assert payload["switches"]["s1"]["grpc_port"] == 50051
-
-
-def test_switch_without_subcommand_returns_one(capsys):
-    assert main(["switch"]) == 1
-    assert "switch command is required" in capsys.readouterr().err
